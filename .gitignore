@@ -25,3 +25,4 @@ GITHUB_SECRETS.md
 
 # 本地构建的 Windows 安装器（dist/ 下由 make build-monitor-installer 生成）
 /install-monitor
+/sign-manifest

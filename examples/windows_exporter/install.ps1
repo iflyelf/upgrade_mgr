@@ -207,7 +207,7 @@ try {
 }
 Write-Step "TLS 1.2: $tls12Supported (PowerShell $($PSVersionTable.PSVersion), CLR $($PSVersionTable.CLRVersion))"
 if (-not $tls12Supported) {
-    Write-Warn '当前 .NET 不支持 TLS 1.2：无法从 GitHub/proxy 下载；请改用 -BinaryUrl 指向内网 HTTP 地址，或先安装 .NET Framework 4.5+'
+    Write-Warn '当前 .NET 不支持 TLS 1.2：无法直连 GitHub/proxy；将优先使用平台离线缓存/平台代下载（HTTP），也可用 -BinaryUrl 指向内网地址'
 }
 
 function Resolve-Arch {
@@ -441,21 +441,25 @@ function Download-Exporter([string]$OutFile) {
     if ($BinaryUrl) {
         $attempts += @{ Label = '指定地址'; Url = $primary; Timeout = 600000 }
     } elseif ($script:BaseUrl) {
-        # 自定义内网镜像：优先使用，通常为 HTTP。
-        $attempts += @{ Label = '内网镜像'; Url = $primary; Timeout = 600000 }
+        # 平台离线缓存优先；失败再走自定义内网镜像，最后平台代下载。
         if ($platformLocal) {
             $attempts += @{ Label = '平台离线缓存'; Url = $platformLocal; Timeout = 30000 }
         }
+        $attempts += @{ Label = '内网镜像'; Url = $primary; Timeout = 600000 }
+        if ($platform) {
+            $attempts += @{ Label = '平台代下载'; Url = $platform; Timeout = 600000 }
+        }
     } else {
+        # 平台离线缓存优先，其次平台代下载（HTTP，旧系统无需 TLS 1.2），最后直连/代理。
         if ($platformLocal) {
             # local=1 只读平台本地/缓存，不会触发平台现场下载，可快速失败。
             $attempts += @{ Label = '平台离线缓存'; Url = $platformLocal; Timeout = 30000 }
         }
+        if ($platform) {
+            $attempts += @{ Label = '平台代下载'; Url = $platform; Timeout = 600000 }
+        }
         if ($tls12Supported) {
             $attempts += @{ Label = '直连/代理'; Url = $primary; Timeout = 600000 }
-            if ($platform) {
-                $attempts += @{ Label = '平台代下载'; Url = $platform; Timeout = 600000 }
-            }
         }
     }
 
@@ -489,7 +493,7 @@ function Download-Exporter([string]$OutFile) {
                 "或改用 -BinaryPath / -BinaryUrl。"
     }
     if (-not $tls12Supported -and $PlatformURL) {
-        $msg += "`n当前 .NET 不支持 TLS 1.2，脚本只尝试平台本地/缓存；不会等待平台现场下载。"
+        $msg += "`n当前 .NET 不支持 TLS 1.2，脚本仍会尝试平台离线缓存/平台代下载（HTTP）。"
     }
     Fail $msg 1
 }

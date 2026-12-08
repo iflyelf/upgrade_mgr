@@ -46,6 +46,10 @@ server:
   update_drain_delay: 10s     # env SERVER_UPDATE_DRAIN_DELAY
   # systemd 服务名；为空时退化为 syscall.Exec（仅 Linux，仍有短暂连接中断）
   update_service: upgrade-mgr # env SERVER_UPDATE_SERVICE
+  # version.json 的 Ed25519 公钥（base64 32 字节）。留空=不校验签名（兼容旧发布）；
+  # 配置后拒绝未签名/被篡改的清单。生成密钥：go run ./cmd/sign-manifest -gen
+  # 私钥只放 GitHub Secret UPDATE_SIGNING_KEY，公钥填这里/页面。
+  update_public_key: ""       # env SERVER_UPDATE_PUBLIC_KEY
 
   # 外部文件代缓存（可选）：由控制台代下载公网文件，主机用 http 拉取。
   # 用于老系统（Windows Server 2008 R2 + PowerShell 2.0）不支持 TLS 1.2 的场景。

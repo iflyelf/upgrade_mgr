@@ -25,6 +25,8 @@ func ServerUpdateCheck(s *svc.ServiceContext) http.HandlerFunc {
 			httpx.Fail(w, http.StatusBadRequest, "服务端自升级未初始化")
 			return
 		}
+		// superadmin 手动检查视为显式重试：清除上次失败版本的 24 小时冷却。
+		s.ServerUpdater.ClearFailure()
 		pending, err := s.ServerUpdater.CheckOnce(r.Context())
 		if err != nil {
 			httpx.FailErr(w, http.StatusBadRequest, err)

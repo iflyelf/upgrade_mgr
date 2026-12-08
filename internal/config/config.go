@@ -143,6 +143,9 @@ type ServerConfig struct {
 	UpdateDrainDelay string `yaml:"update_drain_delay"`
 	// UpdateService systemd 服务名（默认 upgrade-mgr）；为空则使用 syscall.Exec 兜底。
 	UpdateService string `yaml:"update_service"`
+	// UpdatePublicKey version.json 的 Ed25519 公钥（base64，32 字节）。
+	// 配置后拒绝未签名/签名不匹配的清单；留空兼容未签名清单（不校验）。
+	UpdatePublicKey string `yaml:"update_public_key"`
 }
 
 // DatabaseConfig PostgreSQL（必填）。
@@ -493,6 +496,7 @@ func (c *Config) applyEnv() {
 	setStr(&c.Server.UpdateRestartInterval, "SERVER_UPDATE_RESTART_INTERVAL")
 	setStr(&c.Server.UpdateDrainDelay, "SERVER_UPDATE_DRAIN_DELAY")
 	setStr(&c.Server.UpdateService, "SERVER_UPDATE_SERVICE")
+	setStr(&c.Server.UpdatePublicKey, "SERVER_UPDATE_PUBLIC_KEY")
 	setStr(&c.Server.ExternalBinaryTTL, "EXTERNAL_BINARY_TTL")
 	setBool(&c.Server.ExternalBinaryAllowPrivate, "EXTERNAL_BINARY_ALLOW_PRIVATE")
 	if v := os.Getenv("EXTERNAL_BINARY_ALLOW_CIDRS"); v != "" {

@@ -121,21 +121,33 @@ need_root() { [ "$(id -u)" -eq 0 ] || die "请使用 root 执行"; }
 download() {
   url="$1"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -m 30 --retry 3 --connect-timeout 10 "$url"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -T 30 -O - "$url"
-  else
-    die "需要 curl 或 wget"
+    # 某些老系统 curl 与系统 libcurl 版本不匹配，会报
+    # "curl: undefined symbol: curl_mime_free"；此时自动切 wget。
+    if out="$(curl -fsSL -m 30 --retry 3 --connect-timeout 10 "$url" 2>/dev/null)"; then
+      printf '%s' "$out"
+      return 0
+    fi
+    warn "curl 下载失败（可能是 curl/libcurl 不兼容），尝试 wget: $url"
   fi
+  if command -v wget >/dev/null 2>&1; then
+    wget -q -T 30 -O - "$url"
+    return $?
+  fi
+  die "需要 curl 或 wget"
 }
 
 download_to() {
   url="$1"; dest="$2"
   rm -f "$dest"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -m 600 --retry 3 --connect-timeout 10 -o "$dest" "$url"
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -T 30 -O "$dest" "$url"
+    if curl -fsSL -m 600 --retry 3 --connect-timeout 10 -o "$dest" "$url"; then
+      [ -s "$dest" ] && return 0
+    fi
+    rm -f "$dest"
+    warn "curl 下载失败（可能是 curl/libcurl 不兼容），尝试 wget: $url"
+  fi
+  if command -v wget >/dev/null 2>&1; then
+    wget -q -T 30 -O "$dest" "$url" || true
   else
     die "需要 curl 或 wget"
   fi
@@ -202,12 +214,16 @@ check_port_conflict() {
 
 fetch_metrics() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS --connect-timeout 2 --max-time "$PROBE_TIMEOUT" "$PROBE_URL" 2>/dev/null
-  elif command -v wget >/dev/null 2>&1; then
-    wget -q -T "$PROBE_TIMEOUT" -O - "$PROBE_URL" 2>/dev/null
-  else
-    return 1
+    if out="$(curl -fsS --connect-timeout 2 --max-time "$PROBE_TIMEOUT" "$PROBE_URL" 2>/dev/null)" && [ -n "$out" ]; then
+      printf '%s' "$out"
+      return 0
+    fi
   fi
+  if command -v wget >/dev/null 2>&1; then
+    wget -q -T "$PROBE_TIMEOUT" -O - "$PROBE_URL" 2>/dev/null
+    return $?
+  fi
+  return 1
 }
 
 # probe_metrics 最多重试 PROBE_RETRIES 次，每次单请求超时 PROBE_TIMEOUT 秒。

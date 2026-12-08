@@ -2,10 +2,15 @@ package serverupdate
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -107,5 +112,62 @@ func TestIsReleaseVersion(t *testing.T) {
 		if got := isReleaseVersion(v); got != want {
 			t.Fatalf("isReleaseVersion(%q)=%v, want %v", v, got, want)
 		}
+	}
+}
+
+// TestVerifyManifestSignature 配置公钥后必须验证签名；篡改/未签名一律拒绝。
+func TestVerifyManifestSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{
+		Version: "latest-300-gabc", Commit: "abc", GeneratedAt: "2026-01-01T00:00:00Z",
+		Binaries: map[string]Binary{"linux-amd64": {URL: "https://example.com/x", SHA256: "sum"}},
+	}
+	m.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, CanonicalManifestBytes(m)))
+	m.KeyID = KeyID(pub)
+
+	cfg := config.Default().Server
+	cfg.UpdatePublicKey = base64.StdEncoding.EncodeToString(pub)
+	if err := verifyManifest(&m, cfg); err != nil {
+		t.Fatalf("有效签名应通过: %v", err)
+	}
+
+	bad := m
+	bad.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte("tampered")))
+	if err := verifyManifest(&bad, cfg); err == nil {
+		t.Fatal("错误签名应被拒绝")
+	}
+	unsigned := m
+	unsigned.Signature = ""
+	if err := verifyManifest(&unsigned, cfg); err == nil {
+		t.Fatal("配置公钥后未签名清单应被拒绝")
+	}
+	// 未配置公钥时兼容旧清单。
+	cfg.UpdatePublicKey = ""
+	if err := verifyManifest(&unsigned, cfg); err != nil {
+		t.Fatalf("未配置公钥时应兼容未签名清单: %v", err)
+	}
+}
+
+// TestFailedRecently 回滚后同一版本 24 小时内不再自动尝试；手动检查可清除。
+func TestFailedRecently(t *testing.T) {
+	dir := t.TempDir()
+	u := New(nil, "v1", func() config.ServerConfig { return config.Default().Server })
+	u.exe = filepath.Join(dir, "upgrade-mgr")
+	failed := u.exe + ".update-failed"
+	if err := os.WriteFile(failed, []byte("latest-300-gabc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !u.failedRecently("latest-300-gabc") {
+		t.Fatal("应识别同版本失败标记")
+	}
+	if u.failedRecently("latest-301-gdef") {
+		t.Fatal("不同版本不应跳过")
+	}
+	u.ClearFailure()
+	if u.failedRecently("latest-300-gabc") {
+		t.Fatal("手动清除后不应再跳过")
 	}
 }

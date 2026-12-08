@@ -953,6 +953,7 @@ server:
   update_restart_interval: 2m      # 多副本每 2 分钟只允许一台重启；单机首次立即生效
   update_drain_delay: 10s          # 重启前 /ready=503 的摘流等待，最大 30s
   update_service: upgrade-mgr      # systemd 服务名；为空则 syscall.Exec 兜底
+  update_public_key: ""            # Ed25519 公钥(base64)；留空不校验签名
 
 database:
   dsn: postgresql://user:pass@postgres.internal:5432/upgrade_mgr?sslmode=require
@@ -1123,6 +1124,9 @@ ExecStart=/opt/upgrade-mgr/upgrade-mgr -c /opt/upgrade-mgr/config.yaml
 EnvironmentFile=/opt/upgrade-mgr/.env
 Restart=always
 RestartSec=5
+# 自升级回滚看门狗在重启时要能存活；服务本身不 fork 常驻子进程。
+# 以 root 运行或配置了 sudo -n 时可省略，程序会优先用 systemd-run 起独立单元。
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target
@@ -1440,6 +1444,7 @@ server:
   update_restart_interval: 2m       # 多副本滚动：每 2 分钟只重启一台；单机首次立即生效
   update_drain_delay: 10s           # 重启前 /ready=503 的摘流等待，最大 30s
   update_service: upgrade-mgr       # systemd 服务名；为空则 syscall.Exec 兜底
+  update_public_key: ""             # Ed25519 公钥(base64)；留空不校验签名
 ```
 
 - **单机**：`systemctl --no-block restart upgrade-mgr`，约有 1~3 秒重启窗口，无法完全零停机；如需零停机请部署 2+ 副本 + 负载均衡。
@@ -1447,16 +1452,31 @@ server:
   每 `update_restart_interval` 只允许一台实例重启；重启前先把 `/ready` 置为 503（draining），
   给负载均衡摘流时间（`update_drain_delay`，默认 10s），配合多副本实现滚动升级；
   负载均衡健康检查需使用 `/ready`，检查间隔建议 ≤ 2s，摘流等待应大于检查间隔。
+- **清单签名（可选）**：配置 `update_public_key` 后，`version.json` 必须带有效 Ed25519 签名，
+  未签名/被篡改的清单一律拒绝。生成密钥：
+  ```bash
+  go run ./cmd/sign-manifest -gen   # 输出 private_key / public_key
+  ```
+  私钥只放 GitHub Secret `UPDATE_SIGNING_KEY`，公钥填设置页/`server.update_public_key`。
+  留空时兼容未签名清单（不校验）。
 - **页面配置**：以上项也可在「设置 → 服务端自升级」中修改；页面值保存到 `app_settings`，
   **优先级高于 config.yaml / 环境变量**，保存后后台循环立即唤醒，无需重启。
 - **容器 / Kubernetes**：检测到 `/.dockerenv` 或 `KUBERNETES_SERVICE_HOST` 时自动禁用进程内替换，
   请使用镜像滚动更新（Deployment 滚动策略）；页面即使开启也会显示禁用原因。
 - 清单与二进制由 CI Release 生成：`version.json` 包含版本、commit、各架构 URL 与 SHA256；
   控制台只从 manifest URL 读取，代理地址可配置为空（直连）。
-- 旧二进制保留为 `<当前 exe>.bak`；新版本启动失败时可手工回滚。
+- **启动失败自动回滚**：重启前通过 `systemd-run` 拉起独立看门狗；新进程必须写入
+  `.running-version` 且监听端口，超时未就绪则停止服务、恢复 `.bak` 并启动旧版本，
+  同时写入 `.update-failed`。同一版本 24 小时内不再自动重试；
+  superadmin 调用 `POST /api/server/update/check` 会清除失败标记并手动重试。
+  看门狗优先用 `systemd-run` 起独立临时单元（root，或允许 `sudo -n systemd-run`）；
+  服务以非 root 运行时，单元需配置 `KillMode=process`，否则 systemd 重启时会连同看门狗一起杀掉。
+  非 systemd 环境只保留 `.bak`，需人工恢复。
+- **依赖**：自动回滚需要 `systemd` + `systemd-run`（或 `KillMode=process`）+ 可写的可执行文件目录；容器/K8s 不适用。
 - 接口：`GET /api/server/update`（管理员查看状态）、`POST /api/server/update/check`（superadmin 立即检查）。
 - 环境变量：`SERVER_AUTO_UPDATE`、`SERVER_UPDATE_MANIFEST_URL`、`SERVER_UPDATE_PROXY`、
-  `SERVER_UPDATE_CHECK_INTERVAL`、`SERVER_UPDATE_RESTART_INTERVAL`、`SERVER_UPDATE_DRAIN_DELAY`、`SERVER_UPDATE_SERVICE`。
+  `SERVER_UPDATE_CHECK_INTERVAL`、`SERVER_UPDATE_RESTART_INTERVAL`、`SERVER_UPDATE_DRAIN_DELAY`、`SERVER_UPDATE_SERVICE`、
+  `SERVER_UPDATE_PUBLIC_KEY`。
 
 ### 5. windows_exporter 安装示例（Windows 主机）
 
@@ -2213,7 +2233,15 @@ install-windows-monitor.exe install -y --server http://<控制台地址>
 - 安装/更新会**先安装/更新 Agent，再清理旧监控**，避免旧监控卸载过程中失联；Linux 脚本和 Windows 安装器在终端无参数运行都会显示 1 安装 / 2 更新 / 3 卸载 / 4 状态 / 0 退出的数字菜单。
 - 安装前会清理旧监控：Linux 已把原 `qxbdown` 安装脚本的卸载逻辑内置到 `install-monitor.sh`（原命令保留在注释中，不再依赖 qxbdown 脚本）；Windows 清理旧 Zabbix 服务/目录/注册表/计划任务。相关代码带 `LEGACY-CLEANUP` 注释，迁移完成后可删除。
 - `install-monitor.sh` 已加入「外部文件」白名单，可在「运维 → 外部文件」刷新/上传；平台无法出网时自动使用随服务端发布的内置版本，无需手工缓存。
+- 下载顺序：**平台离线缓存（`?local=1`）→ 平台代下载 → GitHub/代理**；Node Exporter 与 Windows Exporter 安装脚本同样优先平台缓存。
 - 只从控制台内网地址下载，不访问 GitHub；控制台无法出网时请先在「外部文件」上传/缓存 node-exporter、windows-exporter。
+- **curl 兼容**：目标机 `curl` 与 `libcurl` 版本不匹配时会报
+  `curl: symbol lookup error: curl: undefined symbol: curl_mime_free`；安装脚本检测到 curl 失败会自动切 `wget`。
+  若脚本本身也是用 curl 拉取的，可改用：
+  ```bash
+  wget -qO- "http://<控制台地址>/api/external/binary/install-monitor.sh" | bash -s -- install -y --server "http://<控制台地址>"
+  ```
+  或修复 `LD_LIBRARY_PATH` / 重装匹配版本的 curl；建议至少保留 wget。
 - Linux 接入脚本自动识别旧内核：CentOS 6 等 2.x 内核下载 `linux-<arch>-legacy`（Go 1.23 构建），避免 `procresize: invalid arg`；Node Exporter 同样按内核选择 legacy。
 - 永久令牌保存在数据库 `app_settings`（键 `agent.install_monitor_token`，多副本共享），并兼容写入 `server.agent_binary_dir/.install-monitor/token.json`（0600）；脚本 URL 不变，重新生成会轮换令牌。令牌接口无鉴权，仅限内网部署。
 - 同一时间只保留一个可用的安装令牌；旧令牌自动停用。每日维护任务会自动删除已注销/过期/用尽超过 7 天的注册令牌，无需人工清理。

@@ -3,6 +3,7 @@ package setting
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"testing"
 
 	_ "github.com/lib/pq"
@@ -25,7 +26,7 @@ func TestServerUpdateSettings(t *testing.T) {
 	keys := []string{
 		"server.auto_update", "server.update_manifest_url", "server.update_proxy",
 		"server.update_check_interval", "server.update_restart_interval",
-		"server.update_drain_delay", "server.update_service",
+		"server.update_drain_delay", "server.update_service", "server.update_public_key",
 	}
 	for _, k := range keys {
 		db.Exec(`DELETE FROM app_settings WHERE key=$1`, k)
@@ -46,13 +47,14 @@ func TestServerUpdateSettings(t *testing.T) {
 		"server.update_restart_interval": "5m",
 		"server.update_drain_delay":      "15s",
 		"server.update_service":          "upgrade-mgr-test",
+		"server.update_public_key":       base64.StdEncoding.EncodeToString(make([]byte, 32)),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	snap := svc.Snapshot()
 	if !snap.Server.AutoUpdate || snap.Server.UpdateCheckInterval != "2h" ||
 		snap.Server.UpdateRestartInterval != "5m" || snap.Server.UpdateDrainDelay != "15s" ||
-		snap.Server.UpdateService != "upgrade-mgr-test" {
+		snap.Server.UpdateService != "upgrade-mgr-test" || snap.Server.UpdatePublicKey == "" {
 		t.Fatalf("页面配置未生效: %+v", snap.Server)
 	}
 
@@ -61,5 +63,10 @@ func TestServerUpdateSettings(t *testing.T) {
 		"server.update_drain_delay": "45s",
 	}); err == nil {
 		t.Fatal("45s 摘流等待应被拒绝")
+	}
+	if _, err := svc.Apply(context.Background(), map[string]string{
+		"server.update_public_key": "not-base64",
+	}); err == nil {
+		t.Fatal("非法公钥应被拒绝")
 	}
 }

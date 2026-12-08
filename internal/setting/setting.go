@@ -7,6 +7,7 @@ package setting
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"sort"
@@ -118,6 +119,23 @@ var baseRegistry = []Item{
 			return nil
 		},
 		Note: "重启前先把 /ready 置为 503，等待该时长给负载均衡摘流；最大 30s。"},
+	{Key: "server.update_public_key", Group: "服务端自升级",
+		Label: "version.json Ed25519 公钥（base64 32 字节；留空则不校验签名）", Type: "string",
+		Get: func(c *config.Config) string { return c.Server.UpdatePublicKey },
+		Set: func(c *config.Config, v string) { c.Server.UpdatePublicKey = strings.TrimSpace(v) },
+		Validate: func(v string) error {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return nil
+			}
+			raw, err := base64.StdEncoding.DecodeString(v)
+			if err != nil || len(raw) != 32 {
+				return fmt.Errorf("公钥应为 base64 编码的 32 字节 Ed25519 公钥")
+			}
+			return nil
+		},
+		Note: "配置后 version.json 必须带有效 signature，未签名/被篡改的清单一律拒绝。" +
+			"用 go run ./cmd/sign-manifest -gen 生成密钥：私钥只放 CI Secret UPDATE_SIGNING_KEY，公钥填这里。留空则不校验（兼容旧发布）。"},
 	{Key: "server.update_service", Group: "服务端自升级",
 		Label: "systemd 服务名（默认 upgrade-mgr；留空则 syscall.Exec）", Type: "string",
 		Get: func(c *config.Config) string { return c.Server.UpdateService },

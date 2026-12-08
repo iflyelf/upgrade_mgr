@@ -976,6 +976,7 @@
       "$localUrl = ''",
       "$fullUrl = ''",
       "if ($base) {",
+      "  $env:UPGRADE_MGR_EXTERNAL_URL = $base",
       "  $b = $base.TrimEnd('/')",
       "  $localUrl = $b + '" + WINDOWS_INSTALL_SCRIPT_PLATFORM_URL + "?local=1'",
       "  $fullUrl = $b + '" + WINDOWS_INSTALL_SCRIPT_PLATFORM_URL + "'",

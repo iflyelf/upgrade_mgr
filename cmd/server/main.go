@@ -45,6 +45,8 @@ func main() {
 
 	sc := svc.New(c)
 	sc.Version = version
+	// 运行版本标记：自升级回滚看门狗用它判断新进程是否真正启动。
+	serverupdate.WriteVersionMarker(version)
 
 	// 可选：Consul 定时同步（未启用则不启动）
 	ctx, cancel := context.WithCancel(context.Background())
@@ -66,7 +68,7 @@ func main() {
 	sc.StartAISettingsWatcher(ctx)
 	sc.StartUserFieldSync(ctx)
 	sc.StartHostMerge(ctx)
-	// 服务端自升级（默认关闭；容器/K8s 环境自动禁用，改用镜像滚动）。
+	// 服务端自升级（默认开启；容器/K8s 环境自动跳过，改用镜像滚动）。
 	sc.ServerUpdater = serverupdate.New(sc.DB, version, func() config.ServerConfig {
 		return sc.ConfigSnapshot().Server
 	})

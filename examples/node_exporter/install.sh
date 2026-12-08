@@ -233,8 +233,8 @@ download() {
   return 1
 }
 
-# fetch_binary 按顺序尝试：GitHub（直连/代理）→ 平台离线缓存（local=1，不触发平台下载，
-# 快速失败）→ 平台代下载。与 windows_exporter/install.ps1 的平台回退保持一致。
+# fetch_binary 按顺序尝试：平台离线缓存（local=1，不触发平台下载，快速失败）
+# → 平台代下载 → GitHub（直连/代理）。内网优先，与 windows_exporter/install.ps1 保持一致。
 # 平台白名单只缓存 latest，指定其他版本时不回退平台，避免装错版本。
 # 旧内核检测：Go 1.24+ 在 kernel 2.6.32-3.10 上报 "procresize: invalid arg"，
 # 检测到旧内核自动使用 Go 1.23 构建的 legacy 版本（Go 1.23 是最后支持 2.6.32 的版本）。
@@ -253,14 +253,8 @@ fetch_binary() {
   primary="${PROXY}${BASE}/node_exporter-linux-${ARCH}${SUFFIX}"
   errors=""
 
-  echo "下载（GitHub 直连/代理）${primary}"
-  if download "$primary" "$dst" && is_elf "$dst"; then
-    return 0
-  fi
-  rm -f "$dst"
-  errors="GitHub 直连/代理失败"
-  echo "WARN: GitHub 直连/代理下载失败" >&2
-
+  # 平台离线缓存优先：先用 local=1（不触发平台下载，快速失败），
+  # 再让平台代下载；都不可用才回退 GitHub/代理，符合“内网优先”。
   platform_tried=0
   if [ "$VERSION" = "latest" ]; then
     for platform_base in $PLATFORM_URLS; do
@@ -282,10 +276,18 @@ fetch_binary() {
         echo "WARN: ${label}失败" >&2
       done
     done
-    [ "$platform_tried" = 1 ] || errors="${errors}；未设置平台地址（UPGRADE_MGR_EXTERNAL_URL / UPGRADE_AGENT_SERVER_URL），跳过平台回退"
+    [ "$platform_tried" = 1 ] || errors="${errors}；未设置平台地址（UPGRADE_MGR_EXTERNAL_URL / UPGRADE_AGENT_SERVER_URL），跳过平台"
   else
-    errors="${errors}；平台仅缓存 latest，版本 ${VERSION} 不回退平台"
+    errors="平台仅缓存 latest，版本 ${VERSION} 不回退平台"
   fi
+
+  echo "下载（GitHub 直连/代理）${primary}"
+  if download "$primary" "$dst" && is_elf "$dst"; then
+    return 0
+  fi
+  rm -f "$dst"
+  errors="${errors}；GitHub 直连/代理失败"
+  echo "WARN: GitHub 直连/代理下载失败" >&2
 
   echo "下载 node_exporter-linux-${ARCH} 失败：${errors}" >&2
   echo "处理方式（任选其一）：" >&2
