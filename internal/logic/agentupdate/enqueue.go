@@ -2,7 +2,9 @@ package agentupdate
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -37,9 +39,20 @@ type Result struct {
 	Enqueued      int    `json:"enqueued"`
 	SkippedCount  int    `json:"skipped_count"`
 	Skipped       []Skip `json:"skipped"`
+	Staggered     bool   `json:"staggered"`
+	SpreadSeconds int    `json:"spread_seconds,omitempty"`
 }
 
 const maxSkippedDetail = 200
+
+const enqueueBatchSize = 500
+
+var (
+	// 超过该主机数时，self_update 按 hash 分散在 spread 时间内下发，
+	// 避免上万台 Agent 同时下载二进制并重启。
+	selfUpdateStaggerThreshold = 100
+	selfUpdateSpread           = 30 * time.Minute
+)
 
 type hostRow struct {
 	ID           int64
@@ -133,6 +146,16 @@ func Enqueue(ctx context.Context, db *sql.DB, sc scope.Scope, resolver *Resolver
 		return res, err
 	}
 
+	// 上万台主机：按目标二进制分组 + 批量 INSERT，避免逐台往返数据库。
+	// 只对真正需要升级的主机计数，超过阈值时再统一设置 not_before 错峰。
+	type enqueueGroup struct {
+		target Target
+		hosts  []hostRow
+		delays []int64
+	}
+	groups := map[string]*enqueueGroup{}
+	order := []string{}
+	eligible := 0
 	for _, h := range hosts {
 		skip := func(reason string) {
 			res.SkippedCount++
@@ -152,15 +175,60 @@ func Enqueue(ctx context.Context, db *sql.DB, sc scope.Scope, resolver *Resolver
 			skip("Agent 已是目标版本")
 			continue
 		}
-		ok, err := insertCommand(ctx, db, h, target)
-		if err != nil {
-			return res, err
+		key := target.OS + "|" + target.Arch + "|" + target.Variant + "|" + target.SHA256
+		g := groups[key]
+		if g == nil {
+			g = &enqueueGroup{target: target}
+			groups[key] = g
+			order = append(order, key)
 		}
-		if !ok {
-			skip("已有执行中的指令")
-			continue
+		g.hosts = append(g.hosts, h)
+		g.delays = append(g.delays, 0)
+		eligible++
+	}
+
+	stagger := eligible > selfUpdateStaggerThreshold
+	if stagger {
+		res.Staggered = true
+		res.SpreadSeconds = int(selfUpdateSpread / time.Second)
+		for _, key := range order {
+			g := groups[key]
+			for i := range g.hosts {
+				g.delays[i] = selfUpdateDelaySeconds(g.hosts[i].AgentID, selfUpdateSpread)
+			}
 		}
-		res.Enqueued++
+	}
+
+	for _, key := range order {
+		g := groups[key]
+		for from := 0; from < len(g.hosts); from += enqueueBatchSize {
+			to := from + enqueueBatchSize
+			if to > len(g.hosts) {
+				to = len(g.hosts)
+			}
+			hosts := g.hosts[from:to]
+			inserted, err := insertCommandBatch(ctx, db, g.target, hosts, g.delays[from:to])
+			if err != nil {
+				return res, err
+			}
+			res.Enqueued += len(inserted)
+			okSet := make(map[int64]bool, len(inserted))
+			for _, id := range inserted {
+				okSet[id] = true
+			}
+			for _, h := range hosts {
+				if okSet[h.ID] {
+					continue
+				}
+				res.SkippedCount++
+				if len(res.Skipped) < maxSkippedDetail {
+					res.Skipped = append(res.Skipped, Skip{
+						HostID: h.ID, IP: h.IP, Hostname: h.Hostname,
+						AgentID: h.AgentID, Reason: "已有执行中的指令或重复下发",
+					})
+				}
+			}
+		}
 	}
 	return res, nil
 }
@@ -230,6 +298,78 @@ func resolveForHost(r *Resolver, h hostRow, forcedVariant, baseURL string) (Targ
 		variant = ChooseVariant(h.BuildVariant, h.Kernel)
 	}
 	return r.ResolveOS(osName, arch, variant, baseURL)
+}
+
+// selfUpdateDelaySeconds 按 agent_id 稳定散列到 [0, spread) 秒。
+func selfUpdateDelaySeconds(agentID string, spread time.Duration) int64 {
+	secs := int64(spread / time.Second)
+	if secs <= 0 {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(agentID))
+	n := binary.BigEndian.Uint64(sum[:8])
+	// 至少延迟 1 秒，避免 hash 落在 0 的主机仍然立即下载。
+	return 1 + int64(n%uint64(secs))
+}
+
+// insertCommandBatch 批量写入同一目标二进制的 self_update 指令。
+// not_before 用于错峰；已有人工/任务在途指令的 Agent 会被 NOT EXISTS 排除。
+func insertCommandBatch(ctx context.Context, db *sql.DB, target Target,
+	hosts []hostRow, delays []int64) ([]int64, error) {
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	payload, err := json.Marshal(protocol.CommandPayload{
+		ToVersion: target.Version,
+		Artifact: protocol.Artifact{
+			Version: target.Version,
+			Arch:    target.Arch,
+			URL:     target.URL,
+			SHA256:  target.SHA256,
+			Size:    target.Size,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	logLine := fmt.Sprintf("[%s] 已下发 Agent 自升级：%s -> %s（%s）\n",
+		time.Now().Format("2006-01-02 15:04:05"), target.Version, target.Filename(), shortHash(target.SHA256))
+	ids := make([]int64, len(hosts))
+	agentIDs := make([]string, len(hosts))
+	for i, h := range hosts {
+		ids[i] = h.ID
+		agentIDs[i] = h.AgentID
+	}
+	rows, err := db.QueryContext(ctx, `
+		INSERT INTO commands (host_id, agent_id, type, payload, status, expire_at, not_before, log)
+		SELECT t.host_id, t.agent_id, 'self_update', $3::jsonb, 'pending',
+		       NOW() + INTERVAL '24 hours',
+		       CASE WHEN t.delay_seconds > 0
+		            THEN NOW() + (t.delay_seconds || ' seconds')::interval
+		            ELSE NULL END,
+		       $4::text
+		  FROM unnest($1::bigint[], $2::varchar(64)[], $5::bigint[])
+		       AS t(host_id, agent_id, delay_seconds)
+		 WHERE NOT EXISTS (
+		       SELECT 1 FROM commands c
+		        WHERE c.agent_id=t.agent_id
+		          AND c.status IN ('pending','dispatched','accepted','running'))
+		ON CONFLICT DO NOTHING
+		RETURNING host_id`,
+		pq.Array(ids), pq.Array(agentIDs), string(payload), logLine, pq.Array(delays))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var inserted []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		inserted = append(inserted, id)
+	}
+	return inserted, rows.Err()
 }
 
 func insertCommand(ctx context.Context, db *sql.DB, h hostRow, target Target) (bool, error) {

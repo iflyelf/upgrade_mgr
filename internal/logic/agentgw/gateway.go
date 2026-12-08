@@ -128,7 +128,9 @@ func (g *Gateway) Dequeue(ctx context.Context, agentID string) (*protocol.Comman
 	)
 	err = tx.QueryRowContext(ctx, `
 		SELECT id, type, payload FROM commands
-		WHERE agent_id=$1 AND status='pending' AND (expire_at IS NULL OR expire_at > NOW())
+		WHERE agent_id=$1 AND status='pending'
+		  AND (expire_at IS NULL OR expire_at > NOW())
+		  AND (not_before IS NULL OR not_before <= NOW())
 		ORDER BY id
 		FOR UPDATE SKIP LOCKED
 		LIMIT 1`, agentID).Scan(&id, &typ, &payload)

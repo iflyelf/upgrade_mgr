@@ -1362,6 +1362,11 @@ Agent 注册/心跳会上报 `build_version`、自身二进制 SHA256（`build_h
    Agent 注册/心跳时服务端发现旧版本即自动下发，每个 Agent 有 30 分钟冷却，避免失败后
    每次心跳反复重试。建议先确认 `dist` 中已放好目标版本再开启。
 
+**上万台并发**：入队按目标二进制分组、每 500 台批量写入；真正需要升级的主机超过
+100 台时，`self_update` 会写入 `commands.not_before`，按 `agent_id` 稳定哈希在
+30 分钟内错峰。Agent 未到时间不会取到指令，避免上万台同时下载二进制并重启；
+单台/少量升级仍立即生效。接口返回 `staggered` / `spread_seconds` 供页面提示。
+
 **执行流程**：服务端创建 `self_update` 指令 → Agent 下载并校验 SHA256 → 备份当前二进制
 → 原子替换 → `exit(75)` → systemd/upstart 重启 → 新 Agent 心跳上报新 `build_hash` →
 服务端用指令中的目标哈希精确匹配并标记 `success`、清除维护窗口。Agent 不需要在退出前

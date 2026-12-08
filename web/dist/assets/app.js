@@ -2377,7 +2377,8 @@
       h('h3', {}, ['Agent 自升级']),
       hint('服务端目标版本：' + target + '。旧 Agent 会收到 self_update 指令，下载与当前架构匹配的二进制、校验 SHA256、备份并替换后自动重启。' +
         '升级期间主机会进入维护窗口；新 Agent 心跳上报构建哈希后，指令自动标记成功。' +
-        '自动升级：' + (state.agentAutoUpdate ? '已开启（心跳发现旧版本时自动下发）' : '未开启（可在“设置”页开启 agent.auto_update）')),
+        '自动升级：' + (state.agentAutoUpdate ? '已开启（心跳发现旧版本时自动下发）' : '未开启（可在“设置”页开启 agent.auto_update）') +
+        ' 超过 100 台时会自动错峰在 30 分钟内下发，避免同时下载与重启。'),
       h('div', { class: 'toolbar' }, [
         h('button', { class: 'btn', onclick: function () { upgradeAgents(null); } }, ['升级全部旧 Agent']),
         h('span', { class: 'muted' }, ['只下发仍不是目标二进制哈希的 Agent；已有任务/指令在执行的主机会跳过。'])
@@ -2396,6 +2397,9 @@
       .then(function (d) {
         var out = '已下发 ' + d.enqueued + ' 台 Agent 自升级';
         if (d.skipped_count) out += '，跳过 ' + d.skipped_count + ' 台';
+        if (d.staggered) {
+          out += '\n已启用错峰：约 ' + Math.round((d.spread_seconds || 1800) / 60) + ' 分钟内陆续下发';
+        }
         if (d.skipped && d.skipped.length) {
           out += '\n\n' + d.skipped.slice(0, 8).map(function (s) {
             return (s.ip || s.host_id) + '：' + s.reason;

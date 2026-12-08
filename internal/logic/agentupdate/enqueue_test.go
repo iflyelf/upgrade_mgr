@@ -15,7 +15,6 @@ import (
 	"github.com/iflyelf/upgrade_mgr/internal/migrate"
 	"github.com/iflyelf/upgrade_mgr/internal/pkg/scope"
 	"github.com/iflyelf/upgrade_mgr/internal/testutil"
-
 )
 
 // TestEnqueueDedupAndCurrent 验证按主机下发 self_update：
@@ -98,5 +97,78 @@ func TestEnqueueDedupAndCurrent(t *testing.T) {
 	}
 	if !strings.Contains(payload, target.SHA256) || !strings.Contains(payload, "/api/agent/binary/linux-amd64") {
 		t.Fatalf("payload 缺少二进制信息: %s", payload)
+	}
+}
+
+// TestSelfUpdateDelaySeconds 错峰延迟稳定、落在 (0, spread] 内。
+func TestSelfUpdateDelaySeconds(t *testing.T) {
+	spread := 30 * time.Minute
+	for _, id := range []string{"agent-a", "agent-b", "agent-c"} {
+		got := selfUpdateDelaySeconds(id, spread)
+		if got <= 0 || got > int64(spread/time.Second) {
+			t.Fatalf("%s delay=%d 超出范围", id, got)
+		}
+		if again := selfUpdateDelaySeconds(id, spread); again != got {
+			t.Fatalf("%s 延迟不稳定: %d != %d", id, got, again)
+		}
+	}
+}
+
+// TestEnqueueSetsNotBeforeWhenStaggered 大批量升级写入 not_before 错峰。
+func TestEnqueueSetsNotBeforeWhenStaggered(t *testing.T) {
+	dsn := testutil.DSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := migrate.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "upgrade-agent-linux-amd64"),
+		[]byte("agent-binary-stagger-test"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	sfx := time.Now().UnixNano()
+	agentID := fmt.Sprintf("agent-stagger-%d", sfx)
+	ip := fmt.Sprintf("stagger-test-%d", sfx)
+	var hostID int64
+	if err := db.QueryRow(`
+		INSERT INTO hosts (ip, hostname, arch, kernel, agent_id, tenant_id, source, agent_build_hash)
+		VALUES ($1,'stagger','amd64','5.10.0',$2,1,'agent','')
+		RETURNING id`, ip, agentID).Scan(&hostID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Exec(`DELETE FROM commands WHERE agent_id=$1`, agentID)
+		db.Exec(`DELETE FROM hosts WHERE id=$1`, hostID)
+	})
+
+	oldThreshold, oldSpread := selfUpdateStaggerThreshold, selfUpdateSpread
+	selfUpdateStaggerThreshold, selfUpdateSpread = 0, 10*time.Second
+	t.Cleanup(func() {
+		selfUpdateStaggerThreshold, selfUpdateSpread = oldThreshold, oldSpread
+	})
+
+	before := time.Now()
+	res, err := Enqueue(context.Background(), db, scope.System(),
+		NewResolver(dir, "v-test"), EnqueueRequest{HostIDs: []int64{hostID}}, "http://upgrade.local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Enqueued != 1 {
+		t.Fatalf("应下发 1 台: %+v", res)
+	}
+	var nb sql.NullTime
+	if err := db.QueryRow(`SELECT not_before FROM commands WHERE agent_id=$1`, agentID).Scan(&nb); err != nil {
+		t.Fatal(err)
+	}
+	if !nb.Valid {
+		t.Fatal("错峰模式应写入 not_before")
+	}
+	if nb.Time.Before(before) || nb.Time.After(before.Add(12*time.Second)) {
+		t.Fatalf("not_before=%s 不在预期错峰窗口", nb.Time)
 	}
 }
