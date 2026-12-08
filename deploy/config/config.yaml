@@ -23,17 +23,29 @@ server:
   cors_origins: []            # 精确 Origin 白名单（如 https://ops.example.com）；不支持 *，设置页保存后即时生效
   metrics_token: ""           # /metrics Bearer 令牌（env METRICS_TOKEN）；留空则需登录会话
   agent_binary_dir: ./dist    # Agent 二进制目录（env AGENT_BINARY_DIR），供 /api/agent/binary/{name} 下载
-  # 服务端自升级（默认关闭；容器/K8s 请用镜像滚动更新）
-  auto_update: false
-  update_manifest_url: https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json
-  update_proxy: https://proxy.xiaonuo.live/proxy?url=
-  update_check_interval: 1h
-  update_restart_interval: 2m
-  update_drain_delay: 10s
-  update_service: upgrade-mgr
                               # 文件名：upgrade-agent-<os>-<arch>[-legacy][.exe]
                               # 例：upgrade-agent-linux-amd64、upgrade-agent-windows-amd64.exe
                               # 接入 Windows 主机时必须放入 windows-*.exe，否则下载 404
+
+  # ---- 服务端自升级（后台静默，默认开启）----
+  # 以上项也可在「设置 → 服务端自升级」页面修改；页面值优先于本文件/环境变量。
+  # 开启后按 update_check_interval 读取 CI 发布的 version.json；发现新版本自动下载、
+  # 校验 SHA256、备份旧二进制并重启。单机有 1~3 秒重启窗口；多副本 + 负载均衡
+  # 通过 update_restart_interval 逐台滚动，重启前 /ready 返回 503 给 LB 摘流。
+  # 容器/K8s 会自动跳过进程内替换（请改用镜像滚动更新），无需手动关闭。
+  auto_update: true           # env SERVER_AUTO_UPDATE；默认开启，容器/K8s 自动跳过
+  # 版本清单地址（CI Release 生成 version.json：version/commit/各架构 URL/SHA256）
+  update_manifest_url: https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json  # env SERVER_UPDATE_MANIFEST_URL
+  # 清单与二进制下载代理；留空表示直连（默认走 proxy.xiaonuo.live）
+  update_proxy: https://proxy.xiaonuo.live/proxy?url=  # env SERVER_UPDATE_PROXY
+  # 后台检查间隔；进程启动 30 秒后先检查一次
+  update_check_interval: 1h   # env SERVER_UPDATE_CHECK_INTERVAL
+  # 多副本滚动重启的最小间隔：每 2 分钟只允许一台实例重启；单机首次立即生效
+  update_restart_interval: 2m # env SERVER_UPDATE_RESTART_INTERVAL
+  # 重启前把 /ready 置为 503 的摘流等待时间，最大 30s；应大于 LB 健康检查周期
+  update_drain_delay: 10s     # env SERVER_UPDATE_DRAIN_DELAY
+  # systemd 服务名；为空时退化为 syscall.Exec（仅 Linux，仍有短暂连接中断）
+  update_service: upgrade-mgr # env SERVER_UPDATE_SERVICE
 
   # 外部文件代缓存（可选）：由控制台代下载公网文件，主机用 http 拉取。
   # 用于老系统（Windows Server 2008 R2 + PowerShell 2.0）不支持 TLS 1.2 的场景。

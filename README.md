@@ -487,6 +487,15 @@ server:
   # 登录/改密限流：每分钟每 IP 次数（默认 0=关闭；页面保存后立即生效）
   # 生产环境建议开启，如 login_rate_limit: 20
   # login_rate_limit: 0
+  # 服务端自升级（默认开启；可在页面/配置关闭；容器/K8s 自动跳过，改用镜像滚动）
+  # 详细说明见「服务端自升级（后台静默）」：
+  # auto_update: true
+  # update_manifest_url: https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json
+  # update_proxy: https://proxy.xiaonuo.live/proxy?url=
+  # update_check_interval: 1h
+  # update_restart_interval: 2m
+  # update_drain_delay: 10s
+  # update_service: upgrade-mgr
 
 database:
   dsn: "postgresql://user:pass@localhost:5432/upgrade_mgr?sslmode=disable"
@@ -931,6 +940,19 @@ server:
   session_secret: "your-64-byte-random-secret"
   trust_proxy: false  # 仅可信反向代理后开启
   cookie_secure: "auto"
+
+  # ---- 服务端自升级（后台静默，默认开启）----
+  # 以上项也可在「设置 → 服务端自升级」页面修改，页面值优先于本文件/环境变量。
+  # 开启后按间隔读取 CI 发布的 version.json，自动下载/校验/替换并重启。
+  # 单机有 1~3 秒重启窗口；多副本 + 负载均衡通过 update_restart_interval 逐台滚动，
+  # 重启前 /ready 返回 503 摘流。容器/K8s 会自动跳过（请用镜像滚动更新）。
+  auto_update: true                # 默认开启；容器/K8s 自动跳过；可在页面关闭
+  update_manifest_url: https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json
+  update_proxy: https://proxy.xiaonuo.live/proxy?url=  # 留空=直连
+  update_check_interval: 1h        # 后台检查间隔；启动 30 秒后先检查一次
+  update_restart_interval: 2m      # 多副本每 2 分钟只允许一台重启；单机首次立即生效
+  update_drain_delay: 10s          # 重启前 /ready=503 的摘流等待，最大 30s
+  update_service: upgrade-mgr      # systemd 服务名；为空则 syscall.Exec 兜底
 
 database:
   dsn: postgresql://user:pass@postgres.internal:5432/upgrade_mgr?sslmode=require
@@ -1406,18 +1428,18 @@ Linux legacy 追加 `-legacy`；Windows 文件名带 `.exe`。服务端按主机
 
 #### 服务端自升级（后台静默）
 
-控制台可选开启后台自升级：按间隔读取 CI 发布的 `version.json`，发现新版本后通过
+控制台默认开启后台自升级（可在「设置 → 服务端自升级」或配置中关闭）：按间隔读取 CI 发布的 `version.json`，发现新版本后通过
 `proxy.xiaonuo.live` 下载当前平台二进制，校验 SHA256，备份并替换后重启。
 
 ```yaml
 server:
-  auto_update: true
+  auto_update: true                 # 默认开启；容器/K8s 自动跳过；可在页面关闭
   update_manifest_url: https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json
-  update_proxy: https://proxy.xiaonuo.live/proxy?url=
-  update_check_interval: 1h
-  update_restart_interval: 2m
-  update_drain_delay: 10s
-  update_service: upgrade-mgr
+  update_proxy: https://proxy.xiaonuo.live/proxy?url=  # 留空=直连
+  update_check_interval: 1h         # 检查间隔；启动 30 秒后先检查一次
+  update_restart_interval: 2m       # 多副本滚动：每 2 分钟只重启一台；单机首次立即生效
+  update_drain_delay: 10s           # 重启前 /ready=503 的摘流等待，最大 30s
+  update_service: upgrade-mgr       # systemd 服务名；为空则 syscall.Exec 兜底
 ```
 
 - **单机**：`systemctl --no-block restart upgrade-mgr`，约有 1~3 秒重启窗口，无法完全零停机；如需零停机请部署 2+ 副本 + 负载均衡。
@@ -1425,8 +1447,10 @@ server:
   每 `update_restart_interval` 只允许一台实例重启；重启前先把 `/ready` 置为 503（draining），
   给负载均衡摘流时间（`update_drain_delay`，默认 10s），配合多副本实现滚动升级；
   负载均衡健康检查需使用 `/ready`，检查间隔建议 ≤ 2s，摘流等待应大于检查间隔。
+- **页面配置**：以上项也可在「设置 → 服务端自升级」中修改；页面值保存到 `app_settings`，
+  **优先级高于 config.yaml / 环境变量**，保存后后台循环立即唤醒，无需重启。
 - **容器 / Kubernetes**：检测到 `/.dockerenv` 或 `KUBERNETES_SERVICE_HOST` 时自动禁用进程内替换，
-  请使用镜像滚动更新（Deployment 滚动策略）。
+  请使用镜像滚动更新（Deployment 滚动策略）；页面即使开启也会显示禁用原因。
 - 清单与二进制由 CI Release 生成：`version.json` 包含版本、commit、各架构 URL 与 SHA256；
   控制台只从 manifest URL 读取，代理地址可配置为空（直连）。
 - 旧二进制保留为 `<当前 exe>.bak`；新版本启动失败时可手工回滚。

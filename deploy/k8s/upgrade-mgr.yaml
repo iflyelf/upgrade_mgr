@@ -32,6 +32,8 @@ data:
       trusted_proxies: []
       # auto 按 external_url 推断；若用 HTTP 端口转发调试，临时改为 "false"。
       cookie_secure: "auto"
+      # 容器/K8s 内的服务端进程自升级会自动跳过（检测到 KUBERNETES_SERVICE_HOST），
+      # 请通过 Deployment 滚动更新镜像；无需配置 auto_update。
 
     database:
       max_open_conns: 50

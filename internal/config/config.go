@@ -127,8 +127,9 @@ type ServerConfig struct {
 	// TLSClientAuth 客户端证书策略：none（默认）/ request（可选校验）/ require（强制）。
 	TLSClientAuth string `yaml:"tls_client_auth"`
 	// ---- 服务端自升级（后台静默，默认关闭） ----
-	// AutoUpdate 开启后后台检查 version.json，发现新版本自动下载/校验/替换并重启。
-	// 单机为短暂重启；多副本通过数据库锁按 RestartInterval 逐台滚动。
+	// AutoUpdate 后台检查 version.json，发现新版本自动下载/校验/替换并重启。
+	// 默认开启；可在设置页/环境变量关闭。单机为短暂重启；多副本通过数据库锁
+	// 按 RestartInterval 逐台滚动；容器/K8s 自动跳过进程内替换。
 	AutoUpdate bool `yaml:"auto_update"`
 	// UpdateManifestURL 版本清单地址；默认 GitHub latest release 的 version.json。
 	UpdateManifestURL string `yaml:"update_manifest_url"`
@@ -325,6 +326,7 @@ func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
 			Host: "0.0.0.0", Port: 8090, WebEmbedded: true, AgentBinaryDir: "./dist",
+			AutoUpdate: true,
 			// 默认信任本机回环代理（Nginx 与控制在同机），直连客户端不会命中受信列表，
 			// 因此伪造 XFF 不会生效。反向代理在其它机器时需在页面/配置中追加代理 IP。
 			TrustProxy:               true,

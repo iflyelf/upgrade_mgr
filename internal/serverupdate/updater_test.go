@@ -94,3 +94,18 @@ func TestTakeRestartSlotInterval(t *testing.T) {
 		t.Fatalf("超过间隔应再次拿到槽位: ok=%v err=%v", ok, err)
 	}
 }
+
+// TestIsReleaseVersion 开发/默认构建不自动升级，发布构建才允许。
+func TestIsReleaseVersion(t *testing.T) {
+	for v, want := range map[string]bool{
+		"":                    false,
+		"dev":                 false,
+		"0.1.0":               false,
+		"latest-256-gf96ecba": true,
+		"v1.2.3":              true,
+	} {
+		if got := isReleaseVersion(v); got != want {
+			t.Fatalf("isReleaseVersion(%q)=%v, want %v", v, got, want)
+		}
+	}
+}

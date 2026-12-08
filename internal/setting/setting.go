@@ -74,6 +74,73 @@ var baseRegistry = []Item{
 				c.Server.AgentBinaryDir = t
 			}
 		}},
+	// 服务端自升级（页面值优先于 config.yaml；容器/K8s 自动跳过进程内替换）
+	{Key: "server.auto_update", Group: "服务端自升级",
+		Label: "后台静默自动升级（容器/K8s 自动跳过，改用镜像滚动）", Type: "bool",
+		Get: func(c *config.Config) string { return b2s(c.Server.AutoUpdate) },
+		Set: func(c *config.Config, v string) { c.Server.AutoUpdate = v == "true" },
+		Note: "开启后按检查间隔读取 version.json，自动下载/校验 SHA256/替换并重启。" +
+			"单机有 1~3 秒重启窗口；多机 + 负载均衡每 update_restart_interval 只重启一台，" +
+			"重启前 /ready 先返回 503 摘流，可实现滚动零停机。容器/K8s 内自动跳过。"},
+	{Key: "server.update_manifest_url", Group: "服务端自升级",
+		Label: "版本清单地址 version.json（CI Release 生成）", Type: "string",
+		Get:      func(c *config.Config) string { return c.Server.UpdateManifestURL },
+		Set:      func(c *config.Config, v string) { c.Server.UpdateManifestURL = strings.TrimSpace(v) },
+		Validate: validateHTTPURL,
+		Note:     "默认 GitHub latest Release 的 version.json；留空时代码回退该默认地址。清单包含版本、commit、各架构 URL 与 SHA256。"},
+	{Key: "server.update_proxy", Group: "服务端自升级",
+		Label: "清单/二进制下载代理（留空=直连）", Type: "string",
+		Get:      func(c *config.Config) string { return c.Server.UpdateProxy },
+		Set:      func(c *config.Config, v string) { c.Server.UpdateProxy = strings.TrimSpace(v) },
+		Validate: validateHTTPURL,
+		Note:     "默认 https://proxy.xiaonuo.live/proxy?url=；仅对 GitHub 等白名单域名走代理。"},
+	{Key: "server.update_check_interval", Group: "服务端自升级",
+		Label: "后台检查间隔（如 1h，最短 30s）", Type: "string",
+		Get:      func(c *config.Config) string { return c.Server.UpdateCheckInterval },
+		Set:      func(c *config.Config, v string) { c.Server.UpdateCheckInterval = strings.TrimSpace(v) },
+		Validate: validateDuration(false),
+		Note:     "进程启动 30 秒后先检查一次；页面保存后下一轮检查生效。"},
+	{Key: "server.update_restart_interval", Group: "服务端自升级",
+		Label: "多副本滚动重启间隔（如 2m）", Type: "string",
+		Get:      func(c *config.Config) string { return c.Server.UpdateRestartInterval },
+		Set:      func(c *config.Config, v string) { c.Server.UpdateRestartInterval = strings.TrimSpace(v) },
+		Validate: validateDuration(false),
+		Note:     "多实例共享数据库时，每该间隔只允许一台实例重启；单机首次检查立即生效。"},
+	{Key: "server.update_drain_delay", Group: "服务端自升级",
+		Label: "重启前摘流等待（1s-30s，默认 10s）", Type: "string",
+		Get: func(c *config.Config) string { return c.Server.UpdateDrainDelay },
+		Set: func(c *config.Config, v string) { c.Server.UpdateDrainDelay = strings.TrimSpace(v) },
+		Validate: func(v string) error {
+			d, err := time.ParseDuration(strings.TrimSpace(v))
+			if err != nil || d < time.Second || d > 30*time.Second {
+				return fmt.Errorf("摘流等待应为 1s-30s（建议大于负载均衡健康检查周期）")
+			}
+			return nil
+		},
+		Note: "重启前先把 /ready 置为 503，等待该时长给负载均衡摘流；最大 30s。"},
+	{Key: "server.update_service", Group: "服务端自升级",
+		Label: "systemd 服务名（默认 upgrade-mgr；留空则 syscall.Exec）", Type: "string",
+		Get: func(c *config.Config) string { return c.Server.UpdateService },
+		Set: func(c *config.Config, v string) { c.Server.UpdateService = strings.TrimSpace(v) },
+		Validate: func(v string) error {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return nil
+			}
+			if len(v) > 128 {
+				return fmt.Errorf("服务名过长（最多 128 字符）")
+			}
+			for _, r := range v {
+				if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+					(r >= '0' && r <= '9') || r == '.' || r == '_' || r == '@' || r == '-' {
+					continue
+				}
+				return fmt.Errorf("服务名只能包含字母、数字、. _ @ -")
+			}
+			return nil
+		},
+		Note: "systemd 部署填服务名（如 upgrade-mgr）；留空时用 syscall.Exec 替换当前进程，仍有短暂连接中断。"},
+
 	{Key: "server.cors_origins", Group: "服务器",
 		Label: "允许跨域的 Origin（逗号分隔，如 https://ops.example.com）", Type: "string",
 		Note: "精确匹配 scheme + host + port；不支持 *。保存后 CORS 中间件立即生效。",

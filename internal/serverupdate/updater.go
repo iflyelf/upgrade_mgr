@@ -83,6 +83,7 @@ type Updater struct {
 	mu        sync.Mutex
 	status    Status
 	drainHook func()
+	wake      chan struct{}
 }
 
 // New 创建自升级器；exe 取当前进程的可执行文件，解析符号链接后的真实路径。
@@ -100,6 +101,18 @@ func New(db *sql.DB, version string, cfg func() config.ServerConfig) *Updater {
 		cfg:     cfg,
 		client:  &http.Client{Timeout: 15 * time.Minute},
 		status:  Status{CurrentVersion: version},
+		wake:    make(chan struct{}, 1),
+	}
+}
+
+// Wake 让后台循环立即重新读取设置（页面保存后无需等下一轮）。
+func (u *Updater) Wake() {
+	if u == nil || u.wake == nil {
+		return
+	}
+	select {
+	case u.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -122,13 +135,18 @@ func (u *Updater) Start(ctx context.Context) {
 	u.status.CurrentVersion = u.version
 	u.mu.Unlock()
 
-	if !cfg.AutoUpdate {
-		log.Printf("ℹ️ 服务端自动升级未开启（server.auto_update=false）")
-		return
-	}
 	if isContainer() {
 		msg := "容器/K8s 环境请通过镜像滚动更新，已禁用进程内替换"
 		log.Printf("⚠️ %s", msg)
+		u.mu.Lock()
+		u.status.Enabled = false
+		u.mu.Unlock()
+		u.setMessage(msg)
+		return
+	}
+	if !isReleaseVersion(u.version) {
+		msg := "当前为开发/默认版本构建，跳过自动升级（发布版 Release 构建才会启用）"
+		log.Printf("⚠️ %s: %s", msg, u.version)
 		u.mu.Lock()
 		u.status.Enabled = false
 		u.mu.Unlock()
@@ -144,11 +162,11 @@ func (u *Updater) Start(ctx context.Context) {
 		u.setMessage(msg)
 		return
 	}
-	interval := parseDuration(cfg.UpdateCheckInterval, time.Hour)
-	if interval < 30*time.Second {
-		interval = 30 * time.Second
+	if cfg.AutoUpdate {
+		log.Printf("✅ 服务端自动升级已启用：每 %s 检查 %s", parseDuration(cfg.UpdateCheckInterval, time.Hour), cfg.UpdateManifestURL)
+	} else {
+		log.Printf("ℹ️ 服务端自动升级未开启；页面开启后约 1 分钟内生效")
 	}
-	log.Printf("✅ 服务端自动升级已启动：每 %s 检查 %s", interval, cfg.UpdateManifestURL)
 	go func() {
 		timer := time.NewTimer(30 * time.Second)
 		defer timer.Stop()
@@ -157,12 +175,27 @@ func (u *Updater) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+			case <-u.wake:
+			}
+			// 每轮读取页面/配置最新值，页面开关和间隔无需重启即可生效。
+			cfg = u.cfg()
+			u.mu.Lock()
+			u.status.Enabled = cfg.AutoUpdate
+			u.mu.Unlock()
+			if !cfg.AutoUpdate {
+				u.setMessage("未开启（在设置页开启「服务端自升级」后生效）")
+				timer.Reset(time.Minute)
+				continue
 			}
 			pending, err := u.CheckOnce(ctx)
 			if err != nil {
 				log.Printf("⚠️ 服务端升级检查失败: %v", err)
 				timer.Reset(5 * time.Minute)
 				continue
+			}
+			interval := parseDuration(cfg.UpdateCheckInterval, time.Hour)
+			if interval < 30*time.Second {
+				interval = 30 * time.Second
 			}
 			if pending {
 				// 已下载，等待滚动重启槽位（多副本每 RestartInterval 一台）。
@@ -491,6 +524,12 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// isReleaseVersion 避免本地 go build（0.1.0/dev）自动升级到官方 Release。
+func isReleaseVersion(v string) bool {
+	v = strings.TrimSpace(v)
+	return v != "" && v != "dev" && v != "0.1.0"
 }
 
 func isContainer() bool {

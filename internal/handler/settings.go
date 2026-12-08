@@ -49,6 +49,9 @@ func UpdateSettings(s *svc.ServiceContext) http.HandlerFunc {
 		if setting.NeedsArtifactReload(applied) {
 			s.ReloadArtifactSettings()
 		}
+		if needsServerUpdateReload(applied) && s.ServerUpdater != nil {
+			s.ServerUpdater.Wake()
+		}
 		httpx.OK(w, map[string]any{"applied": applied})
 	}
 }
@@ -80,7 +83,20 @@ func ResetSetting(s *svc.ServiceContext) http.HandlerFunc {
 		if setting.NeedsArtifactReload(applied) {
 			s.ReloadArtifactSettings()
 		}
+		if needsServerUpdateReload(applied) && s.ServerUpdater != nil {
+			s.ServerUpdater.Wake()
+		}
 		base, _ := s.Settings.BaseValue(key)
 		httpx.OK(w, map[string]any{"key": key, "value": base})
 	}
+}
+
+// needsServerUpdateReload 页面保存/重置了服务端自升级相关项时，立即唤醒后台循环。
+func needsServerUpdateReload(keys []string) bool {
+	for _, k := range keys {
+		if k == "server.auto_update" || strings.HasPrefix(k, "server.update_") {
+			return true
+		}
+	}
+	return false
 }

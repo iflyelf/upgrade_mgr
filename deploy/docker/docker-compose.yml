@@ -19,6 +19,8 @@ services:
       - TZ=Asia/Shanghai
       # - DATABASE_URL=postgresql://user:pass@postgres:5432/upgrade_mgr?sslmode=disable
       # - SERVER_EXTERNAL_URL=http://<控制台地址>
+      # 容器内服务端自升级会自动跳过；请重新拉取镜像并滚动重建容器。
+      # - SERVER_AUTO_UPDATE=false
       # - TRUST_PROXY=false
       # - COOKIE_SECURE=auto
       # - ADMIN_PASSWORD=your-strong-password
