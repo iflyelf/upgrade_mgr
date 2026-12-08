@@ -55,7 +55,7 @@ func TestInstallScriptProvidesCurlAndWget(t *testing.T) {
 		"Linux 接入命令 · curl",
 		"Linux 接入命令 · wget",
 		"Linux 接入命令 · 自动（curl → wget）",
-		"curl -fsSL --connect-timeout 10 -m 60 --retry 3",
+		"curl -fsSL -m 3 --retry 3",
 		"wget -qO- -T 30",
 		"需要 curl 或 wget 且下载成功",
 	} {

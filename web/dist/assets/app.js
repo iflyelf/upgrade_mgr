@@ -2882,13 +2882,13 @@
       // 脚本自身再自动识别架构与旧内核（2.x 自动使用 legacy Agent）。
       var linuxUrl = d.linux_url || '';
       var linuxServer = base ? ' --server "' + base + '"' : '';
-      var linuxCurl = 'curl -fsSL --connect-timeout 10 -m 60 --retry 3 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
+      var linuxCurl = 'curl -fsSL -m 3 --retry 3 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
       var linuxWget = 'wget -qO- -T 30 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
       var linuxAuto = [
         '(',
         'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
         'trap \'rm -f "$f"\' EXIT',
-        'if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 10 -m 30 --retry 2 -o "$f" "' + linuxUrl + '"; then :',
+        'if command -v curl >/dev/null 2>&1 && curl -fsSL -m 3 --retry 3 -o "$f" "' + linuxUrl + '"; then :',
         'elif command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$f" "' + linuxUrl + '"; then :',
         'else echo "需要 curl 或 wget 且下载成功" >&2; exit 1; fi',
         'bash "$f" install -y' + linuxServer,
