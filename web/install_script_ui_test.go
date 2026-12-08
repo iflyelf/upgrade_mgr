@@ -44,7 +44,7 @@ func TestInstallScriptCurlFallback(t *testing.T) {
 	}
 }
 
-// TestInstallScriptProvidesCurlAndWget Linux 接入同时给出 curl 与 wget 两种命令。
+// TestInstallScriptProvidesCurlAndWget Linux 接入同时给出 curl、wget 与自动回退三种命令。
 func TestInstallScriptProvidesCurlAndWget(t *testing.T) {
 	src, err := os.ReadFile("dist/assets/app.js")
 	if err != nil {
@@ -54,8 +54,10 @@ func TestInstallScriptProvidesCurlAndWget(t *testing.T) {
 	for _, want := range []string{
 		"Linux 接入命令 · curl",
 		"Linux 接入命令 · wget",
+		"Linux 接入命令 · 自动（curl → wget）",
 		"curl -fsSL --connect-timeout 10 -m 60 --retry 3",
 		"wget -qO- -T 30",
+		"需要 curl 或 wget 且下载成功",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("app.js 缺少 curl/wget 接入命令: %q", want)

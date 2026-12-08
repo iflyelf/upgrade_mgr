@@ -2242,7 +2242,7 @@ install-windows-monitor.exe install -y --server http://<控制台地址>
 - 安装前会清理旧监控：Linux 已把原 `qxbdown` 安装脚本的卸载逻辑内置到 `install-monitor.sh`（原命令保留在注释中，不再依赖 qxbdown 脚本）；Windows 清理旧 Zabbix 服务/目录/注册表/计划任务。相关代码带 `LEGACY-CLEANUP` 注释，迁移完成后可删除。
 - `install-monitor.sh` 已加入「外部文件」白名单，可在「运维 → 外部文件」刷新/上传；平台无法出网时自动使用随服务端发布的内置版本，无需手工缓存。
 - 下载顺序：**平台离线缓存（`?local=1`）→ 平台代下载 → GitHub/代理**；Node Exporter 与 Windows Exporter 安装脚本、以及页面生成的组件安装脚本同样优先平台缓存。
-- **接入命令**：页面同时给出 `curl` 与 `wget` 两种 Linux 接入命令，按目标机已有工具选择；脚本再按 `uname -m` / `uname -r` 自动选择架构与 legacy 版本，无需手工区分 CentOS 6 等旧系统。主机页生成的单主机接入命令仍会先试 `curl`、失败自动切 `wget`。
+- **接入命令**：页面同时给出 `curl`、`wget` 与自动回退（`curl` 失败自动切 `wget`）三种 Linux 接入命令，按目标机情况选择；脚本再按 `uname -m` / `uname -r` 自动选择架构与 legacy 版本，无需手工区分 CentOS 6 等旧系统。主机页生成的单主机接入命令仍会先试 `curl`、失败自动切 `wget`。
 - 只从控制台内网地址下载，不访问 GitHub；控制台无法出网时请先在「外部文件」上传/缓存 node-exporter、windows-exporter。
 - **curl 兼容**：目标机 `curl` 与 `libcurl` 版本不匹配时会报
   `curl: symbol lookup error: curl: undefined symbol: curl_mime_free`；安装脚本检测到 curl 失败会自动切 `wget`。
