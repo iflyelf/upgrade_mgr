@@ -283,9 +283,16 @@ func (s *Syncer) upsert(ctx context.Context, h *hostRow, set *hostfieldmap.Set,
 		insertCols = append(insertCols, name)
 		placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
 		if resolved.OverwriteColumns[name] {
-			// 以外部来源为准：只要本次有非空值就覆盖。
-			updates = append(updates, fmt.Sprintf(
-				"%s = COALESCE(NULLIF(EXCLUDED.%s,''), hosts.%s)", name, name, name))
+			// 已接入 Agent 的主机，操作系统类型以 Agent 为准：外部清单常把 Windows
+			// 主机的 os_type 标成 linux，不能让它覆盖 Agent 上报的真实值。
+			if name == "os_type" {
+				updates = append(updates, "os_type = CASE WHEN COALESCE(hosts.agent_id,'')<>'' "+
+					"THEN hosts.os_type ELSE COALESCE(NULLIF(EXCLUDED.os_type,''), hosts.os_type) END")
+			} else {
+				// 以外部来源为准：只要本次有非空值就覆盖。
+				updates = append(updates, fmt.Sprintf(
+					"%s = COALESCE(NULLIF(EXCLUDED.%s,''), hosts.%s)", name, name, name))
+			}
 		} else {
 			// 只补空值：本地已有内容时保留。
 			updates = append(updates, fmt.Sprintf(

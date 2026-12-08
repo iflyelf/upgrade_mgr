@@ -739,3 +739,41 @@ func TestAgentRegisterAutoMergesTunnelDuplicates(t *testing.T) {
 		t.Fatalf("合并后业务字段应保留: app=%s group=%s", appCode, bizGroup)
 	}
 }
+
+// TestAgentRegisterFixesOSType Agent 上报的 os_family 会纠正被清单标错的 os_type。
+func TestAgentRegisterFixesOSType(t *testing.T) {
+	db, sc := setupHostDB(t)
+	sc.Config = config.Default()
+	sc.Config.Agent.RequireEnrollToken = false
+
+	const ip = "203.0.113.250"
+	var hostID int64
+	if err := db.QueryRow(`INSERT INTO hosts (ip, hostname, os_type, source, tenant_id)
+		VALUES ($1,'bad-os','linux','consul_mgr',1) RETURNING id`, ip).Scan(&hostID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Exec(`DELETE FROM hosts WHERE id=$1`, hostID) })
+
+	req := httptest.NewRequest("POST", "/api/agent/register",
+		strings.NewReader(`{"hostname":"win-host","os":"windows","os_version":"10.0.20348","arch":"amd64"}`))
+	req.RemoteAddr = ip + ":12345"
+	rec := httptest.NewRecorder()
+	AgentRegister(sc)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("注册失败 %d: %s", rec.Code, rec.Body.String())
+	}
+	var agentID string
+	if err := db.QueryRow(`SELECT COALESCE(agent_id,'') FROM hosts WHERE id=$1`, hostID).Scan(&agentID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Exec(`DELETE FROM agents WHERE agent_id=$1`, agentID) })
+
+	var osFamily, osType string
+	if err := db.QueryRow(`SELECT COALESCE(os_family,''), COALESCE(os_type,'') FROM hosts WHERE id=$1`,
+		hostID).Scan(&osFamily, &osType); err != nil {
+		t.Fatal(err)
+	}
+	if osFamily != "windows" || osType != "windows" {
+		t.Fatalf("应纠正为 windows/windows，实际 %q/%q", osFamily, osType)
+	}
+}

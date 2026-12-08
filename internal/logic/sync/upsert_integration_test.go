@@ -12,7 +12,6 @@ import (
 	"github.com/iflyelf/upgrade_mgr/internal/logic/hostfieldmap"
 	"github.com/iflyelf/upgrade_mgr/internal/migrate"
 	"github.com/iflyelf/upgrade_mgr/internal/testutil"
-
 )
 
 // TestUpsertWithMappings 验证「映射驱动的 upsert」真实落库行为。
@@ -277,5 +276,61 @@ func TestConsulMappedFieldsUpdate(t *testing.T) {
 	if hostname != "new-host" || appCode != "new-app" || bizGroup != "new-group" || account != "new-account" {
 		t.Fatalf("标签变化未自动更新: hostname=%q app=%q group=%q account=%q",
 			hostname, appCode, bizGroup, account)
+	}
+}
+
+// TestConsulOSTypeDoesNotOverrideAgent Agent 主机的 os_type 不被清单标签覆盖。
+//
+// 生产上 Consul/consul_mgr 的 os_type 标签可能把 Windows 主机标成 linux；
+// 已接入 Agent 时应保留 Agent 的 windows，未接入 Agent 的清单主机才允许映射。
+func TestConsulOSTypeDoesNotOverrideAgent(t *testing.T) {
+	dsn := testutil.DSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := migrate.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const ip = "203.0.113.80"
+	db.ExecContext(ctx, `DELETE FROM hosts WHERE ip=$1`, ip)
+	t.Cleanup(func() { db.Exec(`DELETE FROM hosts WHERE ip=$1`, ip) })
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO hosts (ip, hostname, os_family, os_type, agent_id, source, tenant_id)
+		VALUES ($1,'win-agent','windows','windows','agent-x','consul_mgr',1)`, ip); err != nil {
+		t.Fatal(err)
+	}
+
+	set := hostfieldmap.NewSet([]hostfieldmap.Mapping{{
+		Source: hostfieldmap.SourceConsulMgr, SourceKey: "os_type",
+		TargetKind: "column", TargetKey: "os_type", Enabled: true, Overwrite: true, SortOrder: 10,
+	}})
+	syncer := NewSyncer(db)
+	row := &hostRow{IP: ip, Meta: map[string]string{"os_type": "linux"}}
+	if err := syncer.upsert(ctx, row, set, hostfieldmap.SourceConsulMgr, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var osType string
+	if err := db.QueryRowContext(ctx, `SELECT os_type FROM hosts WHERE ip=$1`, ip).Scan(&osType); err != nil {
+		t.Fatal(err)
+	}
+	if osType != "windows" {
+		t.Fatalf("Agent 主机的 os_type 被覆盖为 %q，应为 windows", osType)
+	}
+
+	// 未接入 Agent 的清单主机仍按映射写入。
+	if _, err := db.ExecContext(ctx, `UPDATE hosts SET agent_id='' WHERE ip=$1`, ip); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncer.upsert(ctx, row, set, hostfieldmap.SourceConsulMgr, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT os_type FROM hosts WHERE ip=$1`, ip).Scan(&osType); err != nil {
+		t.Fatal(err)
+	}
+	if osType != "linux" {
+		t.Fatalf("清单主机的 os_type=%q，应按映射为 linux", osType)
 	}
 }

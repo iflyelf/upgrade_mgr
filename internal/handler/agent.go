@@ -320,7 +320,11 @@ func AgentRegister(s *svc.ServiceContext) http.HandlerFunc {
 						WHEN (COALESCE(source,'') IN ('consul','consul_mgr') OR COALESCE(consul_node,'') <> '')
 						     AND COALESCE(hostname,'') <> '' THEN hostname
 						ELSE $2 END,
-					os_family=COALESCE(NULLIF($3,''),os_family),
+					os_family=COALESCE(NULLIF($3::text,''),os_family::text),
+					os_type=CASE
+						WHEN LOWER(COALESCE(NULLIF($3::text,''),os_family))='windows' THEN 'windows'
+						WHEN COALESCE(NULLIF($3::text,''),os_family)<>'' THEN 'linux'
+						ELSE os_type END,
 					os_version=COALESCE(NULLIF($4,''),os_version),
 					arch=COALESCE(NULLIF($5,''),arch),
 					kernel=COALESCE(NULLIF($6,''),kernel),
@@ -343,15 +347,21 @@ func AgentRegister(s *svc.ServiceContext) http.HandlerFunc {
 			}
 		} else {
 			// 未找到现有主机：按来源 IP 新建（并发时 ON CONFLICT 兜底）。
-			err = tx.QueryRowContext(ctx, `INSERT INTO hosts (ip, hostname, os_family, os_version, arch, kernel, agent_id, agent_version,
+			err = tx.QueryRowContext(ctx, `INSERT INTO hosts (ip, hostname, os_family, os_type, os_version, arch, kernel, agent_id, agent_version,
 					agent_build_version, agent_build_hash, agent_build_variant, exit_ip, agent_status, supervisor, source, last_seen, tenant_id)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'online',$13,'agent',NOW(),$14)
+				VALUES ($1,$2,$3::text,
+				        CASE WHEN LOWER($3::text)='windows' THEN 'windows' WHEN COALESCE($3::text,'')<>'' THEN 'linux' ELSE '' END,
+				        $4,$5,$6,$7,$8,$9,$10,$11,$12,'online',$13,'agent',NOW(),$14)
 				ON CONFLICT (ip) DO UPDATE SET
 					hostname=CASE
 						WHEN (COALESCE(hosts.source,'') IN ('consul','consul_mgr') OR COALESCE(hosts.consul_node,'') <> '')
 						     AND COALESCE(hosts.hostname,'') <> '' THEN hosts.hostname
 						ELSE EXCLUDED.hostname END,
 					os_family=COALESCE(NULLIF(EXCLUDED.os_family,''),hosts.os_family),
+					os_type=CASE
+						WHEN LOWER(COALESCE(EXCLUDED.os_family,''))='windows' THEN 'windows'
+						WHEN COALESCE(EXCLUDED.os_family,'')<>'' THEN 'linux'
+						ELSE hosts.os_type END,
 					arch=COALESCE(NULLIF(EXCLUDED.arch,''),hosts.arch), agent_id=EXCLUDED.agent_id,
 					agent_version=EXCLUDED.agent_version,
 					agent_build_version=EXCLUDED.agent_build_version,
