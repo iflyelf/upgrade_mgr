@@ -10,6 +10,7 @@
 #
 #   老系统 curl 与 libcurl 版本不匹配（curl_mime_free 符号缺失）时，脚本内所有下载
 #   都会自动从 curl 切换到 wget；建议目标机至少保留 wget。
+#   下载到文件的 wget 使用 -c 断点续传（Agent 二进制等大文件失败重试可续传）。
 #
 # 说明：
 #   - 脚本通过 /api/agent/install-monitor/token 读取永久自动化令牌；
@@ -151,7 +152,7 @@ download_to() {
     warn "curl 下载失败（可能是 curl/libcurl 不兼容），尝试 wget: $url"
   fi
   if command -v wget >/dev/null 2>&1; then
-    wget -q -T 30 -O "$dest" "$url" || true
+    wget -q -c -T 30 -O "$dest" "$url" || true
   else
     die "需要 curl 或 wget"
   fi

@@ -76,7 +76,7 @@ systems:
             # 控制台会生成完整的一键命令（自动尝试 curl，失败切 wget；自动识别架构与旧内核）。
             # 手工执行等价于：
             (curl -fsSL -o /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64' \
-              || wget -q -O /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64')
+              || wget -q -c -O /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64')
             chmod +x /tmp/upgrade-agent
             sudo /tmp/upgrade-agent install \
               --server 'http://<控制台>' \
@@ -89,7 +89,7 @@ systems:
             # The console generates this command (tries curl first, falls back to wget;
             # auto-detects architecture and old kernels). Manually it is equivalent to:
             (curl -fsSL -o /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64' \
-              || wget -q -O /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64')
+              || wget -q -c -O /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64')
             chmod +x /tmp/upgrade-agent
             sudo /tmp/upgrade-agent install \
               --server 'http://<console>' \

@@ -1090,13 +1090,14 @@
       'f=$(mktemp /tmp/node_exporter-install.XXXXXX.sh)',
       'trap \'rm -f "$f"\' EXIT',
       'download() {',
+      '  rm -f "$f"',
       '  if command -v curl >/dev/null 2>&1; then',
       '    if curl -fsSL --connect-timeout 10 -m 60 -o "$f" "$1" && [ -s "$f" ]; then return 0; fi',
       '    echo "WARN: curl 下载失败，尝试 wget" >&2',
       '    rm -f "$f"',
       '  fi',
       '  if command -v wget >/dev/null 2>&1; then',
-      '    if wget -q -T 30 -O "$f" "$1" && [ -s "$f" ]; then return 0; fi',
+      '    if wget -q -c -T 30 -O "$f" "$1" && [ -s "$f" ]; then return 0; fi',
       '    rm -f "$f"',
       '  fi',
       '  echo "需要 curl 或 wget 下载安装脚本" >&2',
@@ -2883,13 +2884,19 @@
       var linuxUrl = d.linux_url || '';
       var linuxServer = base ? ' --server "' + base + '"' : '';
       var linuxCurl = 'curl -fsSL -m 3 --retry 3 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
-      var linuxWget = 'wget -qO- -T 30 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
+      var linuxWget = [
+        '(',
+        'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
+        'trap \'rm -f "$f"\' EXIT',
+        'wget -q -c -T 30 -O "$f" "' + linuxUrl + '" && bash "$f" install -y' + linuxServer,
+        ')'
+      ].join('\n');
       var linuxAuto = [
         '(',
         'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
         'trap \'rm -f "$f"\' EXIT',
         'if command -v curl >/dev/null 2>&1 && curl -fsSL -m 3 --retry 3 -o "$f" "' + linuxUrl + '"; then :',
-        'elif command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$f" "' + linuxUrl + '"; then :',
+        'elif command -v wget >/dev/null 2>&1 && wget -q -c -T 30 -O "$f" "' + linuxUrl + '"; then :',
         'else echo "需要 curl 或 wget 且下载成功" >&2; exit 1; fi',
         'bash "$f" install -y' + linuxServer,
         ')'

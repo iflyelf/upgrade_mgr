@@ -58,7 +58,7 @@ echo "=== 下载 Agent ==="
 echo "URL: $AGENT_URL"
 echo "临时目录: $TMPDIR"
 
-if ! wget --tries=3 --timeout=30 -O "$TMPDIR/upgrade-agent" "$AGENT_URL"; then
+if ! wget -c --tries=3 --timeout=30 -O "$TMPDIR/upgrade-agent" "$AGENT_URL"; then
     echo "❌ 下载失败"
     exit 1
 fi

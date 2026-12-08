@@ -219,7 +219,7 @@ download() {
     rm -f "$dst"
   fi
   if command -v wget >/dev/null 2>&1; then
-    if wget --no-check-certificate -q --timeout=15 --tries=2 -O "$dst" "$src"; then
+    if wget --no-check-certificate -q -c --timeout=15 --tries=2 -O "$dst" "$src"; then
       return 0
     fi
     rm -f "$dst"

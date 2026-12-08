@@ -118,7 +118,7 @@ export CONSUL_ENABLED=true CONSUL_ADDRESS=http://10.0.56.118:8500 \
 # 控制台会生成完整的一键命令（自动尝试 curl，失败切 wget；自动识别架构与旧内核）。
 # 手工执行等价于：
 (curl -fsSL -o /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64' \
-  || wget -q -O /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64')
+  || wget -q -c -O /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64')
 chmod +x /tmp/upgrade-agent
 sudo /tmp/upgrade-agent install \
   --server 'http://<控制台>' \
@@ -254,7 +254,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 uninstall -Yes
 # The console generates this command (tries curl first, falls back to wget;
 # auto-detects architecture and old kernels). Manually it is equivalent to:
 (curl -fsSL -o /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64' \
-  || wget -q -O /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64')
+  || wget -q -c -O /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64')
 chmod +x /tmp/upgrade-agent
 sudo /tmp/upgrade-agent install \
   --server 'http://<console>' \
@@ -1932,7 +1932,7 @@ if command -v curl >/dev/null 2>&1; then
   if curl -fsSL --connect-timeout 10 -m 60 -o "$f" "$url" && [ -s "$f" ]; then :; else rm -f "$f"; fi
 fi
 if [ ! -s "$f" ] && command -v wget >/dev/null 2>&1; then
-  wget -q -T 30 -O "$f" "$url"
+  wget -q -c -T 30 -O "$f" "$url"
 fi
 if [ ! -s "$f" ]; then
   echo "需要 curl 或 wget 且下载成功" >&2; exit 1
@@ -2243,6 +2243,7 @@ install-windows-monitor.exe install -y --server http://<控制台地址>
 - `install-monitor.sh` 已加入「外部文件」白名单，可在「运维 → 外部文件」刷新/上传；平台无法出网时自动使用随服务端发布的内置版本，无需手工缓存。
 - 下载顺序：**平台离线缓存（`?local=1`）→ 平台代下载 → GitHub/代理**；Node Exporter 与 Windows Exporter 安装脚本、以及页面生成的组件安装脚本同样优先平台缓存。
 - **接入命令**：页面同时给出 `curl`、`wget` 与自动回退（`curl` 失败自动切 `wget`）三种 Linux 接入命令，按目标机情况选择；脚本再按 `uname -m` / `uname -r` 自动选择架构与 legacy 版本，无需手工区分 CentOS 6 等旧系统。主机页生成的单主机接入命令仍会先试 `curl`、失败自动切 `wget`。
+- **断点续传**：下载到文件的 wget（Agent 二进制、组件安装包、安装脚本）都使用 `wget -c`，服务端 `http.ServeContent` 支持 Range；`wget -qO- ... | bash` 管道写法无法续传（脚本仅几十 KB），需要续传请用 wget 接入命令或自动回退命令。
 - 只从控制台内网地址下载，不访问 GitHub；控制台无法出网时请先在「外部文件」上传/缓存 node-exporter、windows-exporter。
 - **curl 兼容**：目标机 `curl` 与 `libcurl` 版本不匹配时会报
   `curl: symbol lookup error: curl: undefined symbol: curl_mime_free`；安装脚本检测到 curl 失败会自动切 `wget`。
