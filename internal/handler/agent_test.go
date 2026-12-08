@@ -52,6 +52,9 @@ func TestBuildInstallCommandRemovesStaleBinary(t *testing.T) {
 		t.Fatalf("安装命令应使用双引号包裹 URL 并引用 KERNEL 变量，got:\n%s", cmd)
 	}
 	for _, want := range []string{
+		"command -v curl",
+		"curl -fL",
+		"command -v wget",
 		"wget -c",
 		"chmod +x /tmp/upgrade-agent",
 		"install --server 'http://10.1.230.50:8090' --enroll-token 'tok-123'",
@@ -148,7 +151,7 @@ func TestBuildInstallCommandArchitectures(t *testing.T) {
 
 func TestBuildAutoInstallCommands(t *testing.T) {
 	linux := buildAutoInstallCommand("http://h", "tok", false, false)
-	for _, want := range []string{"uname -m", "linux-${ARCH}", "?kernel=${KERNEL}", "tok"} {
+	for _, want := range []string{"uname -m", "linux-${ARCH}", "?kernel=${KERNEL}", "tok", "command -v curl", "wget -c"} {
 		if !strings.Contains(linux, want) {
 			t.Fatalf("Linux 自动命令缺少 %q: %s", want, linux)
 		}

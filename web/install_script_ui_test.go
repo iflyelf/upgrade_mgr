@@ -25,3 +25,22 @@ func TestInstallScriptAutoLoads(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallScriptCurlFallback 接入命令/组件安装脚本必须先试 curl，
+// 失败后自动切 wget（兼容老系统 curl_mime_free 等 libcurl 不匹配问题）。
+func TestInstallScriptCurlFallback(t *testing.T) {
+	src, err := os.ReadFile("dist/assets/app.js")
+	if err != nil {
+		t.Fatalf("读取 app.js 失败: %v", err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		"WARN: curl 下载失败，尝试 wget",
+		"需要 curl 或 wget 且下载成功",
+		"自动选择 curl/wget",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js 缺少 curl→wget 回退逻辑: %q", want)
+		}
+	}
+}

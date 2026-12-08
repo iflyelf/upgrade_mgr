@@ -109,14 +109,16 @@ export CONSUL_ENABLED=true CONSUL_ADDRESS=http://10.0.56.118:8500 \
 
 **1. 主机 接入 Linux Agent**
 
-- 在「主机」页选择 Linux 与一个或多个架构（可多选：amd64 / arm64 / arm；旧内核如 CentOS 6 使用 legacy 包），点「生成接入命令」；多选时生成一条自动识别架构的命令（Linux 用 uname -m + 内核检测），一次性令牌仍只能接入一台主机，默认 15 分钟有效。
+- 在「主机」页选择 Linux 与一个或多个架构（可多选：amd64 / arm64 / arm；旧内核如 CentOS 6 使用 legacy 包），点「生成接入命令」；多选时生成一条自动识别架构的命令（自动选择 curl/wget；Linux 用 uname -m + 内核检测，2.x 内核自动用 legacy），一次性令牌仍只能接入一台主机，默认 15 分钟有效。
 - 到目标机用 root 执行：Agent 注册为 systemd 服务（无 systemd 自动回退 SysV），主机随即出现在列表。
 - 主机名、OS、ARCH、出口 IP 由 Agent 上报；多网卡主机按实际出口地址匹配任务。
 - 「同步 Consul」也能导入主机，但未安装 Agent 的主机下发任务时会被跳过。
 
 ```bash
-# 控制台会生成完整的一键命令；手工执行等价于：
-curl -fsSL -o /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64'
+# 控制台会生成完整的一键命令（自动尝试 curl，失败切 wget；自动识别架构与旧内核）。
+# 手工执行等价于：
+(curl -fsSL -o /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64' \
+  || wget -q -O /tmp/upgrade-agent 'http://<控制台>/api/agent/binary/linux-amd64')
 chmod +x /tmp/upgrade-agent
 sudo /tmp/upgrade-agent install \
   --server 'http://<控制台>' \
@@ -243,14 +245,16 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 uninstall -Yes
 
 **1. Host: enroll Linux agent**
 
-- On Hosts, choose Linux and one or more architectures (multi-select: amd64 / arm64 / arm; older kernels like CentOS 6 use the legacy build), then click Generate command. Multi-arch selection generates one command that auto-detects the architecture; the one-time token still enrolls a single host and is valid for 15 minutes.
+- On Hosts, choose Linux and one or more architectures (multi-select: amd64 / arm64 / arm; older kernels like CentOS 6 use the legacy build), then click Generate command. Multi-arch selection generates one command that auto-selects curl/wget and auto-detects the architecture (2.x kernels use the legacy build); the one-time token still enrolls a single host and is valid for 15 minutes.
 - Run the command as root on the target. The agent installs as a systemd service (SysV fallback) and the host appears in the list.
 - Hostname, OS, architecture and egress IP are reported by the agent; multi-NIC hosts are matched by their egress address.
 - Consul sync can also import hosts, but hosts without an agent are skipped when tasks are dispatched.
 
 ```bash
-# The console generates this command; manually it is equivalent to:
-curl -fsSL -o /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64'
+# The console generates this command (tries curl first, falls back to wget;
+# auto-detects architecture and old kernels). Manually it is equivalent to:
+(curl -fsSL -o /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64' \
+  || wget -q -O /tmp/upgrade-agent 'http://<console>/api/agent/binary/linux-amd64')
 chmod +x /tmp/upgrade-agent
 sudo /tmp/upgrade-agent install \
   --server 'http://<console>' \
@@ -572,9 +576,10 @@ EOF
 > `SERVER_AUDIT_RETENTION_DAYS`、`AGENT_TASK_OWNER_ONLY`、
 > `AGENT_AUTO_UPDATE_PERCENT`、`FLYIAM_ENDPOINT`、`FLYIAM_SERVICE_TOKEN`。
 
-# 5. 下载 systemd 单元到 /tmp 再替换
-wget -q -c --no-check-certificate -O /tmp/upgrade-mgr.service \
-  "https://proxy.xiaonuo.live/?url=https://raw.githubusercontent.com/iflyelf/upgrade_mgr/main/deploy/systemd/upgrade-mgr.service"
+# 5. 下载 systemd 单元到 /tmp 再替换（curl 失败自动切 wget）
+u="https://proxy.xiaonuo.live/?url=https://raw.githubusercontent.com/iflyelf/upgrade_mgr/main/deploy/systemd/upgrade-mgr.service"
+(curl -fsSL --connect-timeout 10 -o /tmp/upgrade-mgr.service "$u" \
+  || wget -q -c --no-check-certificate -O /tmp/upgrade-mgr.service "$u")
 mv -f /tmp/upgrade-mgr.service /etc/systemd/system/upgrade-mgr.service
 
 # 6. 启动服务
@@ -1922,12 +1927,15 @@ set -e
 url='https://proxy.xiaonuo.live/?url=https://raw.githubusercontent.com/iflyelf/upgrade_mgr/main/examples/node_exporter/install.sh'
 f=$(mktemp /tmp/node_exporter-install.XXXXXX.sh)
 trap 'rm -f "$f"' EXIT
+# 先 curl，失败（老系统 curl/libcurl 不匹配）再 wget
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$url" -o "$f"
-elif command -v wget >/dev/null 2>&1; then
-  wget -qO "$f" "$url"
-else
-  echo "需要 curl 或 wget 下载安装脚本" >&2; exit 1
+  if curl -fsSL --connect-timeout 10 -m 60 -o "$f" "$url" && [ -s "$f" ]; then :; else rm -f "$f"; fi
+fi
+if [ ! -s "$f" ] && command -v wget >/dev/null 2>&1; then
+  wget -q -T 30 -O "$f" "$url"
+fi
+if [ ! -s "$f" ]; then
+  echo "需要 curl 或 wget 且下载成功" >&2; exit 1
 fi
 bash "$f" uninstall
 ```
@@ -2233,7 +2241,8 @@ install-windows-monitor.exe install -y --server http://<控制台地址>
 - 安装/更新会**先安装/更新 Agent，再清理旧监控**，避免旧监控卸载过程中失联；Linux 脚本和 Windows 安装器在终端无参数运行都会显示 1 安装 / 2 更新 / 3 卸载 / 4 状态 / 0 退出的数字菜单。
 - 安装前会清理旧监控：Linux 已把原 `qxbdown` 安装脚本的卸载逻辑内置到 `install-monitor.sh`（原命令保留在注释中，不再依赖 qxbdown 脚本）；Windows 清理旧 Zabbix 服务/目录/注册表/计划任务。相关代码带 `LEGACY-CLEANUP` 注释，迁移完成后可删除。
 - `install-monitor.sh` 已加入「外部文件」白名单，可在「运维 → 外部文件」刷新/上传；平台无法出网时自动使用随服务端发布的内置版本，无需手工缓存。
-- 下载顺序：**平台离线缓存（`?local=1`）→ 平台代下载 → GitHub/代理**；Node Exporter 与 Windows Exporter 安装脚本同样优先平台缓存。
+- 下载顺序：**平台离线缓存（`?local=1`）→ 平台代下载 → GitHub/代理**；Node Exporter 与 Windows Exporter 安装脚本、以及页面生成的组件安装脚本同样优先平台缓存。
+- **接入命令自动判断**：页面生成的 Linux 接入命令先试 `curl`，失败自动切 `wget`；脚本再按 `uname -m` / `uname -r` 自动选择架构与 legacy 版本，无需手工区分 CentOS 6 等旧系统。
 - 只从控制台内网地址下载，不访问 GitHub；控制台无法出网时请先在「外部文件」上传/缓存 node-exporter、windows-exporter。
 - **curl 兼容**：目标机 `curl` 与 `libcurl` 版本不匹配时会报
   `curl: symbol lookup error: curl: undefined symbol: curl_mime_free`；安装脚本检测到 curl 失败会自动切 `wget`。

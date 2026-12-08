@@ -11,6 +11,11 @@ ExecStart=/usr/local/bin/upgrade-mgr -c /etc/upgrade-mgr/config.yaml
 Restart=always
 RestartSec=5
 
+# 自升级回滚看门狗需在服务重启时存活（服务本身不 fork 常驻子进程）。
+# 以 root 运行或允许 sudo -n systemd-run 时程序会优先使用独立 systemd 单元，
+# 此配置用于兜底的非 root 部署。
+KillMode=process
+
 # 安全加固
 NoNewPrivileges=true
 PrivateTmp=true

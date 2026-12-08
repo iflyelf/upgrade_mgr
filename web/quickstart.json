@@ -74,13 +74,13 @@
           },
           "lines": {
             "zh": [
-              "在「主机」页选择 Linux 与一个或多个架构（可多选：amd64 / arm64 / arm；旧内核如 CentOS 6 使用 legacy 包），点「生成接入命令」；多选时生成一条自动识别架构的命令（Linux 用 uname -m + 内核检测），一次性令牌仍只能接入一台主机，默认 15 分钟有效。",
+              "在「主机」页选择 Linux 与一个或多个架构（可多选：amd64 / arm64 / arm；旧内核如 CentOS 6 使用 legacy 包），点「生成接入命令」；多选时生成一条自动识别架构的命令（自动选择 curl/wget；Linux 用 uname -m + 内核检测，2.x 内核自动用 legacy），一次性令牌仍只能接入一台主机，默认 15 分钟有效。",
               "到目标机用 root 执行：Agent 注册为 systemd 服务（无 systemd 自动回退 SysV），主机随即出现在列表。",
               "主机名、OS、ARCH、出口 IP 由 Agent 上报；多网卡主机按实际出口地址匹配任务。",
               "「同步 Consul」也能导入主机，但未安装 Agent 的主机下发任务时会被跳过。"
             ],
             "en": [
-              "On Hosts, choose Linux and one or more architectures (multi-select: amd64 / arm64 / arm; older kernels like CentOS 6 use the legacy build), then click Generate command. Multi-arch selection generates one command that auto-detects the architecture; the one-time token still enrolls a single host and is valid for 15 minutes.",
+              "On Hosts, choose Linux and one or more architectures (multi-select: amd64 / arm64 / arm; older kernels like CentOS 6 use the legacy build), then click Generate command. Multi-arch selection generates one command that auto-selects curl/wget and auto-detects the architecture (2.x kernels use the legacy build); the one-time token still enrolls a single host and is valid for 15 minutes.",
               "Run the command as root on the target. The agent installs as a systemd service (SysV fallback) and the host appears in the list.",
               "Hostname, OS, architecture and egress IP are reported by the agent; multi-NIC hosts are matched by their egress address.",
               "Consul sync can also import hosts, but hosts without an agent are skipped when tasks are dispatched."
@@ -88,8 +88,8 @@
           },
           "code_lang": "bash",
           "code": {
-            "zh": "# 控制台会生成完整的一键命令；手工执行等价于：\ncurl -fsSL -o /tmp/upgrade-agent 'http://\u003c控制台\u003e/api/agent/binary/linux-amd64'\nchmod +x /tmp/upgrade-agent\nsudo /tmp/upgrade-agent install \\\n  --server 'http://\u003c控制台\u003e' \\\n  --enroll-token '\u003c令牌\u003e'\n\nsudo /tmp/upgrade-agent status     # 查看注册/连接状态\nsudo /tmp/upgrade-agent diagnose   # 诊断到控制台的链路\nsudo /tmp/upgrade-agent logs -f    # 实时查看 Agent 日志（Linux/Windows 通用）\n",
-            "en": "# The console generates this command; manually it is equivalent to:\ncurl -fsSL -o /tmp/upgrade-agent 'http://\u003cconsole\u003e/api/agent/binary/linux-amd64'\nchmod +x /tmp/upgrade-agent\nsudo /tmp/upgrade-agent install \\\n  --server 'http://\u003cconsole\u003e' \\\n  --enroll-token '\u003ctoken\u003e'\n\nsudo /tmp/upgrade-agent status     # registration/connection status\nsudo /tmp/upgrade-agent diagnose   # diagnose connectivity to the console\nsudo /tmp/upgrade-agent logs -f    # tail Agent logs (Linux/Windows)\n"
+            "zh": "# 控制台会生成完整的一键命令（自动尝试 curl，失败切 wget；自动识别架构与旧内核）。\n# 手工执行等价于：\n(curl -fsSL -o /tmp/upgrade-agent 'http://\u003c控制台\u003e/api/agent/binary/linux-amd64' \\\n  || wget -q -O /tmp/upgrade-agent 'http://\u003c控制台\u003e/api/agent/binary/linux-amd64')\nchmod +x /tmp/upgrade-agent\nsudo /tmp/upgrade-agent install \\\n  --server 'http://\u003c控制台\u003e' \\\n  --enroll-token '\u003c令牌\u003e'\n\nsudo /tmp/upgrade-agent status     # 查看注册/连接状态\nsudo /tmp/upgrade-agent diagnose   # 诊断到控制台的链路\nsudo /tmp/upgrade-agent logs -f    # 实时查看 Agent 日志（Linux/Windows 通用）\n",
+            "en": "# The console generates this command (tries curl first, falls back to wget;\n# auto-detects architecture and old kernels). Manually it is equivalent to:\n(curl -fsSL -o /tmp/upgrade-agent 'http://\u003cconsole\u003e/api/agent/binary/linux-amd64' \\\n  || wget -q -O /tmp/upgrade-agent 'http://\u003cconsole\u003e/api/agent/binary/linux-amd64')\nchmod +x /tmp/upgrade-agent\nsudo /tmp/upgrade-agent install \\\n  --server 'http://\u003cconsole\u003e' \\\n  --enroll-token '\u003ctoken\u003e'\n\nsudo /tmp/upgrade-agent status     # registration/connection status\nsudo /tmp/upgrade-agent diagnose   # diagnose connectivity to the console\nsudo /tmp/upgrade-agent logs -f    # tail Agent logs (Linux/Windows)\n"
           }
         },
         {

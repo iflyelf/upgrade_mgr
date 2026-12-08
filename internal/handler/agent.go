@@ -806,16 +806,25 @@ func installBaseURL(externalURL string, r *http.Request, trustProxy bool) string
 	return scheme + "://" + r.Host
 }
 
+// agentDownloadCmd 生成“下载 Agent 到 /tmp/upgrade-agent”的 shell 片段。
+// 先试 curl，失败（老系统常见 curl/libcurl 版本不匹配）自动切 wget；
+// urlExpr 由调用方提供 shell 引号（需要变量展开时用双引号）。
+func agentDownloadCmd(urlExpr string) string {
+	return "rm -f /tmp/upgrade-agent \\\n" +
+		"  && { if command -v curl >/dev/null 2>&1 && curl -fL --connect-timeout 10 --retry 3 -o /tmp/upgrade-agent " + urlExpr + "; then :; " +
+		"elif command -v wget >/dev/null 2>&1; then rm -f /tmp/upgrade-agent; wget -c --tries=5 --timeout=30 --waitretry=5 -O /tmp/upgrade-agent " + urlExpr + "; " +
+		"else echo 'ERROR: 需要 curl 或 wget 下载 Agent，请先安装其一' >&2; false; fi; }"
+}
+
 // buildInstallCommand 生成一键安装命令。
 //
 // 命令会自动检测内核版本并通过 URL 参数传递给服务端，
 // 服务端根据内核版本自动返回对应的二进制（2.x 内核返回 legacy 构建）。
+// 下载先试 curl，失败自动切 wget，兼容 curl/libcurl 版本不匹配的老系统。
 func buildInstallCommand(safeURL, arch, token string, force bool, variant string) string {
 	if variant == "legacy" {
 		// 强制使用 legacy 构建
-		cmd := "rm -f /tmp/upgrade-agent \\\n" +
-			"  && wget -c --tries=5 --timeout=30 --waitretry=5 -O /tmp/upgrade-agent \\\n" +
-			"  '" + safeURL + "/api/agent/binary/linux-" + arch + "-legacy' \\\n" +
+		cmd := agentDownloadCmd("'"+safeURL+"/api/agent/binary/linux-"+arch+"-legacy'") + " \\\n" +
 			"  && chmod +x /tmp/upgrade-agent \\\n" +
 			"  && /tmp/upgrade-agent install --server '" + safeURL + "' --enroll-token '" + token + "'"
 		if force {
@@ -826,9 +835,7 @@ func buildInstallCommand(safeURL, arch, token string, force bool, variant string
 
 	// 自动检测：先获取内核版本到变量，然后用双引号让 shell 展开变量
 	cmd := "KERNEL=$(uname -r) \\\n" +
-		"  && rm -f /tmp/upgrade-agent \\\n" +
-		"  && wget -c --tries=5 --timeout=30 --waitretry=5 -O /tmp/upgrade-agent \\\n" +
-		"  \"" + safeURL + "/api/agent/binary/linux-" + arch + "?kernel=${KERNEL}\" \\\n" +
+		"  && " + agentDownloadCmd("\""+safeURL+"/api/agent/binary/linux-"+arch+"?kernel=${KERNEL}\"") + " \\\n" +
 		"  && chmod +x /tmp/upgrade-agent \\\n" +
 		"  && /tmp/upgrade-agent install --server '" + safeURL + "' --enroll-token '" + token + "'"
 	if force {
@@ -854,6 +861,7 @@ func allLegacyArches(arches []string) bool {
 // buildAutoInstallCommand 生成自动识别架构的 Linux 安装命令。
 // uname -m 映射到 amd64/arm64/arm/386；内核版本通过 ?kernel= 传给服务端，
 // 2.x 内核会自动重定向到 *-legacy。forceLegacy 为 true 时直接使用 legacy 文件。
+// 下载先试 curl，失败自动切 wget，兼容 curl/libcurl 版本不匹配的老系统。
 func buildAutoInstallCommand(safeURL, token string, force, forceLegacy bool) string {
 	legacy := ""
 	if forceLegacy {
@@ -868,9 +876,7 @@ func buildAutoInstallCommand(safeURL, token string, force, forceLegacy bool) str
        *) echo "ERROR: 不支持的架构: $ARCH" >&2; exit 1 ;; \
      esac \
   && KERNEL=$(uname -r) \
-  && rm -f /tmp/upgrade-agent \
-  && wget -c --tries=5 --timeout=30 --waitretry=5 -O /tmp/upgrade-agent \
-  "` + safeURL + `/api/agent/binary/linux-${ARCH}` + legacy + `?kernel=${KERNEL}" \
+  && ` + agentDownloadCmd(`"`+safeURL+`/api/agent/binary/linux-${ARCH}`+legacy+`?kernel=${KERNEL}"`) + ` \
   && chmod +x /tmp/upgrade-agent \
   && /tmp/upgrade-agent install --server '` + safeURL + `' --enroll-token '` + token + `'`
 	if force {

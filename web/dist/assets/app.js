@@ -1091,12 +1091,16 @@
       'trap \'rm -f "$f"\' EXIT',
       'download() {',
       '  if command -v curl >/dev/null 2>&1; then',
-      '    curl -fsSL --connect-timeout 10 "$1" -o "$f"',
-      '  elif command -v wget >/dev/null 2>&1; then',
-      '    wget -q -T 30 -O "$f" "$1"',
-      '  else',
-      '    echo "需要 curl 或 wget" >&2; return 1',
+      '    if curl -fsSL --connect-timeout 10 -m 60 -o "$f" "$1" && [ -s "$f" ]; then return 0; fi',
+      '    echo "WARN: curl 下载失败，尝试 wget" >&2',
+      '    rm -f "$f"',
       '  fi',
+      '  if command -v wget >/dev/null 2>&1; then',
+      '    if wget -q -T 30 -O "$f" "$1" && [ -s "$f" ]; then return 0; fi',
+      '    rm -f "$f"',
+      '  fi',
+      '  echo "需要 curl 或 wget 下载安装脚本" >&2',
+      '  return 1',
       '}',
       'errors=""',
       'try() {',
@@ -2863,7 +2867,7 @@
     }
     var lines = [
       h('h3', { style: 'margin-top:18px' }, ['生成接入脚本（自动化）']),
-      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 自动识别架构，安装 Agent + Node Exporter；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
+      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入命令自动选择 curl/wget，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
       state.installScriptErr ? h('div', { class: 'err', role: 'alert' }, [state.installScriptErr]) : null,
       h('div', { class: 'toolbar' }, [
         h('button', {
@@ -2874,7 +2878,20 @@
     ];
     if (d) {
       var base = d.base_url || '';
-      var linux = 'curl -fsSL -m 3 --retry 3 "' + (d.linux_url || '') + '" | bash -s -- install -y --server "' + base + '"';
+      // Linux 接入命令自动选择 curl/wget（老系统 curl 可能因 libcurl 不匹配报错），
+      // 脚本自身再自动识别架构与旧内核（2.x 自动使用 legacy Agent）。
+      var linuxUrl = d.linux_url || '';
+      var linuxServer = base ? ' --server "' + base + '"' : '';
+      var linux = [
+        '(',
+        'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
+        'trap \'rm -f "$f"\' EXIT',
+        'if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 10 -m 30 --retry 2 -o "$f" "' + linuxUrl + '"; then :',
+        'elif command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$f" "' + linuxUrl + '"; then :',
+        'else echo "需要 curl 或 wget 且下载成功" >&2; exit 1; fi',
+        'bash "$f" install -y' + linuxServer,
+        ')'
+      ].join('\n');
       var win = 'install-windows-monitor.exe install -y --server "' + base + '"';
       lines.push(h('div', {}, [
         hint('永久令牌：' + (d.token_prefix || '') + '。重新生成会轮换令牌，旧脚本 URL 会自动读取新令牌。'),

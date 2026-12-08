@@ -3,9 +3,13 @@
 #
 # 用法：
 #   curl -fsSL "http://<控制台>/api/external/binary/install-monitor.sh" | bash -s -- install -y --server "http://<控制台>"
+#   wget -qO- "http://<控制台>/api/external/binary/install-monitor.sh" | bash -s -- install -y --server "http://<控制台>"
 #   curl -fsSL ".../install-monitor.sh" | bash -s -- update  --server ...
 #   curl -fsSL ".../install-monitor.sh" | bash -s -- uninstall -y --server ...
 #   bash install-monitor.sh status --server ...
+#
+#   老系统 curl 与 libcurl 版本不匹配（curl_mime_free 符号缺失）时，脚本内所有下载
+#   都会自动从 curl 切换到 wget；建议目标机至少保留 wget。
 #
 # 说明：
 #   - 脚本通过 /api/agent/install-monitor/token 读取永久自动化令牌；

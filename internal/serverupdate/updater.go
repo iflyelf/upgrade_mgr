@@ -514,7 +514,15 @@ func (u *Updater) startRollbackWatchdog(cfg config.ServerConfig, version, bak st
 	if initial > 60 {
 		initial = 60
 	}
-	scriptPath := filepath.Join(os.TempDir(), fmt.Sprintf("upgrade-mgr-watchdog-%d.sh", time.Now().UnixNano()))
+	// 脚本必须放在可执行文件同目录：systemd 单元可能设置 PrivateTmp=true，
+	// 私有 /tmp 对 systemd-run 创建的临时单元不可见，会导致看门狗取不到脚本。
+	scriptDir := filepath.Dir(u.exe)
+	if stale, err := filepath.Glob(filepath.Join(scriptDir, ".upgrade-mgr-watchdog-*.sh")); err == nil {
+		for _, p := range stale {
+			_ = os.Remove(p)
+		}
+	}
+	scriptPath := filepath.Join(scriptDir, fmt.Sprintf(".upgrade-mgr-watchdog-%d.sh", time.Now().UnixNano()))
 	script := `#!/bin/bash
 set -u
 EXE="$1"; BAK="$2"; SERVICE="$3"; PORT="$4"; PENDING="$5"; FAILED="$6"; VERSION="$7"; SYSTEMCTL="$8"; INITIAL="$9"; RUNNING="${10}"
