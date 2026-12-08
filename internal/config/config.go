@@ -138,6 +138,8 @@ type ServerConfig struct {
 	UpdateCheckInterval string `yaml:"update_check_interval"`
 	// UpdateRestartInterval 多副本滚动时两台实例重启的最小间隔（如 2m）。
 	UpdateRestartInterval string `yaml:"update_restart_interval"`
+	// UpdateDrainDelay 重启前 /ready 置 503 后等待负载均衡摘流的时间（如 10s）。
+	UpdateDrainDelay string `yaml:"update_drain_delay"`
 	// UpdateService systemd 服务名（默认 upgrade-mgr）；为空则使用 syscall.Exec 兜底。
 	UpdateService string `yaml:"update_service"`
 }
@@ -335,6 +337,7 @@ func Default() *Config {
 			UpdateProxy:              extbin.DefaultProxyBase,
 			UpdateCheckInterval:      "1h",
 			UpdateRestartInterval:    "2m",
+			UpdateDrainDelay:         "10s",
 			UpdateService:            "upgrade-mgr",
 		},
 		Database: DatabaseConfig{
@@ -486,6 +489,7 @@ func (c *Config) applyEnv() {
 	setStr(&c.Server.UpdateProxy, "SERVER_UPDATE_PROXY")
 	setStr(&c.Server.UpdateCheckInterval, "SERVER_UPDATE_CHECK_INTERVAL")
 	setStr(&c.Server.UpdateRestartInterval, "SERVER_UPDATE_RESTART_INTERVAL")
+	setStr(&c.Server.UpdateDrainDelay, "SERVER_UPDATE_DRAIN_DELAY")
 	setStr(&c.Server.UpdateService, "SERVER_UPDATE_SERVICE")
 	setStr(&c.Server.ExternalBinaryTTL, "EXTERNAL_BINARY_TTL")
 	setBool(&c.Server.ExternalBinaryAllowPrivate, "EXTERNAL_BINARY_ALLOW_PRIVATE")

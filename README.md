@@ -1416,13 +1416,15 @@ server:
   update_proxy: https://proxy.xiaonuo.live/proxy?url=
   update_check_interval: 1h
   update_restart_interval: 2m
+  update_drain_delay: 10s
   update_service: upgrade-mgr
 ```
 
-- **单机**：`systemctl --no-block restart upgrade-mgr`，约有 1~3 秒重启窗口，无法完全零停机。
+- **单机**：`systemctl --no-block restart upgrade-mgr`，约有 1~3 秒重启窗口，无法完全零停机；如需零停机请部署 2+ 副本 + 负载均衡。
 - **多机**：数据库 advisory lock + `app_settings.server.update.last_restart_at` 控制节流，
   每 `update_restart_interval` 只允许一台实例重启；重启前先把 `/ready` 置为 503（draining），
-  给负载均衡摘流时间，配合多副本实现滚动升级。
+  给负载均衡摘流时间（`update_drain_delay`，默认 10s），配合多副本实现滚动升级；
+  负载均衡健康检查需使用 `/ready`，检查间隔建议 ≤ 2s，摘流等待应大于检查间隔。
 - **容器 / Kubernetes**：检测到 `/.dockerenv` 或 `KUBERNETES_SERVICE_HOST` 时自动禁用进程内替换，
   请使用镜像滚动更新（Deployment 滚动策略）。
 - 清单与二进制由 CI Release 生成：`version.json` 包含版本、commit、各架构 URL 与 SHA256；
@@ -1430,7 +1432,7 @@ server:
 - 旧二进制保留为 `<当前 exe>.bak`；新版本启动失败时可手工回滚。
 - 接口：`GET /api/server/update`（管理员查看状态）、`POST /api/server/update/check`（superadmin 立即检查）。
 - 环境变量：`SERVER_AUTO_UPDATE`、`SERVER_UPDATE_MANIFEST_URL`、`SERVER_UPDATE_PROXY`、
-  `SERVER_UPDATE_CHECK_INTERVAL`、`SERVER_UPDATE_RESTART_INTERVAL`、`SERVER_UPDATE_SERVICE`。
+  `SERVER_UPDATE_CHECK_INTERVAL`、`SERVER_UPDATE_RESTART_INTERVAL`、`SERVER_UPDATE_DRAIN_DELAY`、`SERVER_UPDATE_SERVICE`。
 
 ### 5. windows_exporter 安装示例（Windows 主机）
 

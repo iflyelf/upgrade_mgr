@@ -29,6 +29,7 @@ server:
   update_proxy: https://proxy.xiaonuo.live/proxy?url=
   update_check_interval: 1h
   update_restart_interval: 2m
+  update_drain_delay: 10s
   update_service: upgrade-mgr
                               # 文件名：upgrade-agent-<os>-<arch>[-legacy][.exe]
                               # 例：upgrade-agent-linux-amd64、upgrade-agent-windows-amd64.exe

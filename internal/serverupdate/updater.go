@@ -129,12 +129,18 @@ func (u *Updater) Start(ctx context.Context) {
 	if isContainer() {
 		msg := "容器/K8s 环境请通过镜像滚动更新，已禁用进程内替换"
 		log.Printf("⚠️ %s", msg)
+		u.mu.Lock()
+		u.status.Enabled = false
+		u.mu.Unlock()
 		u.setMessage(msg)
 		return
 	}
 	if u.db == nil || u.exe == "" {
 		msg := "服务端自升级缺少数据库或可执行文件路径，已禁用"
 		log.Printf("⚠️ %s", msg)
+		u.mu.Lock()
+		u.status.Enabled = false
+		u.mu.Unlock()
 		u.setMessage(msg)
 		return
 	}
@@ -372,7 +378,11 @@ func (u *Updater) replaceAndRestart(cfg config.ServerConfig, staged string) erro
 	// 先摘流：/ready 返回 503，给负载均衡 5 秒停止转发新请求。
 	if u.drainHook != nil {
 		u.drainHook()
-		time.Sleep(5 * time.Second)
+		delay := parseDuration(cfg.UpdateDrainDelay, 10*time.Second)
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+		time.Sleep(delay)
 	}
 
 	if service := strings.TrimSpace(cfg.UpdateService); service != "" {
