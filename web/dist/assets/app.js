@@ -2867,7 +2867,7 @@
     }
     var lines = [
       h('h3', { style: 'margin-top:18px' }, ['生成接入脚本（自动化）']),
-      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入命令自动选择 curl/wget，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
+      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入同时提供 curl 与 wget 两种命令，按目标机已有工具选择，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
       state.installScriptErr ? h('div', { class: 'err', role: 'alert' }, [state.installScriptErr]) : null,
       h('div', { class: 'toolbar' }, [
         h('button', {
@@ -2878,24 +2878,17 @@
     ];
     if (d) {
       var base = d.base_url || '';
-      // Linux 接入命令自动选择 curl/wget（老系统 curl 可能因 libcurl 不匹配报错），
+      // 同时提供 curl / wget 两种写法，按目标机已有工具选择；
       // 脚本自身再自动识别架构与旧内核（2.x 自动使用 legacy Agent）。
       var linuxUrl = d.linux_url || '';
       var linuxServer = base ? ' --server "' + base + '"' : '';
-      var linux = [
-        '(',
-        'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
-        'trap \'rm -f "$f"\' EXIT',
-        'if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 10 -m 30 --retry 2 -o "$f" "' + linuxUrl + '"; then :',
-        'elif command -v wget >/dev/null 2>&1 && wget -q -T 30 -O "$f" "' + linuxUrl + '"; then :',
-        'else echo "需要 curl 或 wget 且下载成功" >&2; exit 1; fi',
-        'bash "$f" install -y' + linuxServer,
-        ')'
-      ].join('\n');
+      var linuxCurl = 'curl -fsSL --connect-timeout 10 -m 60 --retry 3 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
+      var linuxWget = 'wget -qO- -T 30 "' + linuxUrl + '" | bash -s -- install -y' + linuxServer;
       var win = 'install-windows-monitor.exe install -y --server "' + base + '"';
       lines.push(h('div', {}, [
         hint('永久令牌：' + (d.token_prefix || '') + '。重新生成会轮换令牌，旧脚本 URL 会自动读取新令牌。'),
-        codeBlock(linux, 'Linux 接入脚本命令'),
+        codeBlock(linuxCurl, 'Linux 接入命令 · curl'),
+        codeBlock(linuxWget, 'Linux 接入命令 · wget'),
         hint('Windows 安装器下载地址（在目标机以管理员 PowerShell/CMD 运行）：'),
         codeBlock(d.windows_url || '', 'Windows 安装器地址'),
         codeBlock(win, 'Windows 安装命令'),

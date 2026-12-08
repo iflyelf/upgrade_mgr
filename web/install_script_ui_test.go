@@ -26,8 +26,8 @@ func TestInstallScriptAutoLoads(t *testing.T) {
 	}
 }
 
-// TestInstallScriptCurlFallback 接入命令/组件安装脚本必须先试 curl，
-// 失败后自动切 wget（兼容老系统 curl_mime_free 等 libcurl 不匹配问题）。
+// TestInstallScriptCurlFallback 组件安装脚本必须先试 curl，失败后自动切 wget
+// （兼容老系统 curl_mime_free 等 libcurl 不匹配问题）。
 func TestInstallScriptCurlFallback(t *testing.T) {
 	src, err := os.ReadFile("dist/assets/app.js")
 	if err != nil {
@@ -36,11 +36,29 @@ func TestInstallScriptCurlFallback(t *testing.T) {
 	body := string(src)
 	for _, want := range []string{
 		"WARN: curl 下载失败，尝试 wget",
-		"需要 curl 或 wget 且下载成功",
-		"自动选择 curl/wget",
+		"需要 curl 或 wget 下载安装脚本",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("app.js 缺少 curl→wget 回退逻辑: %q", want)
+		}
+	}
+}
+
+// TestInstallScriptProvidesCurlAndWget Linux 接入同时给出 curl 与 wget 两种命令。
+func TestInstallScriptProvidesCurlAndWget(t *testing.T) {
+	src, err := os.ReadFile("dist/assets/app.js")
+	if err != nil {
+		t.Fatalf("读取 app.js 失败: %v", err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		"Linux 接入命令 · curl",
+		"Linux 接入命令 · wget",
+		"curl -fsSL --connect-timeout 10 -m 60 --retry 3",
+		"wget -qO- -T 30",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js 缺少 curl/wget 接入命令: %q", want)
 		}
 	}
 }
