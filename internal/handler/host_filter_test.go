@@ -141,16 +141,16 @@ func TestHostFilterListMatchesDeletable(t *testing.T) {
 	other, _ := insertTestHost(t, db, 1)    // 不匹配关键字，任何用例都不应出现
 	biz1, biz2 := tag+"-B1", tag+"-B2"
 	seed := []struct {
-		id                              int64
-		app, biz, osFamily, acct, state string
-		agent                           bool
-		seenAgo                         string // last_seen 距今时长；空表示无 Agent（NULL）
+		id                                     int64
+		app, biz, osFamily, acct, state, build string
+		agent                                  bool
+		seenAgo                                string // last_seen 距今时长；空表示无 Agent（NULL）
 	}{
-		{online, "APP-A", biz1, "centos", "acc1", "online", true, "0 seconds"},
-		{idle, "APP-B", biz2, "ubuntu", "acc2", "unknown", false, ""},
-		{stale, "APP-B", biz2, "centos", "acc2", "online", true, "1 hour"},
-		{busy, "APP-A", biz1, "ubuntu", "acc1", "online", true, "0 seconds"},
-		{noUpdate, "APP-A", biz1, "ubuntu", "acc1", "online", true, "0 seconds"},
+		{online, "APP-A", biz1, "centos", "acc1", "online", "v-old", true, "0 seconds"},
+		{idle, "APP-B", biz2, "ubuntu", "acc2", "unknown", "", false, ""},
+		{stale, "APP-B", biz2, "centos", "acc2", "online", "v-old", true, "1 hour"},
+		{busy, "APP-A", biz1, "ubuntu", "acc1", "online", "v-new", true, "0 seconds"},
+		{noUpdate, "APP-A", biz1, "ubuntu", "acc1", "online", "", true, "0 seconds"},
 	}
 	for _, h := range seed {
 		agentID := ""
@@ -158,9 +158,9 @@ func TestHostFilterListMatchesDeletable(t *testing.T) {
 			agentID = fmt.Sprintf("%s-agent-%d", tag, h.id)
 		}
 		if _, err := db.Exec(`UPDATE hosts SET hostname=$2, app_code=$3, biz_group=$4, os_family=$5, account=$6,
-			agent_status=$7, agent_id=$8::varchar,
+			agent_status=$7, agent_id=$8::varchar, agent_build_version=$10,
 			last_seen=CASE WHEN $9::text='' THEN NULL ELSE NOW() - $9::text::interval END WHERE id=$1`,
-			h.id, tag, h.app, h.biz, h.osFamily, h.acct, h.state, agentID, h.seenAgo); err != nil {
+			h.id, tag, h.app, h.biz, h.osFamily, h.acct, h.state, agentID, h.seenAgo, h.build); err != nil {
 			t.Fatalf("初始化主机 %d 失败: %v", h.id, err)
 		}
 	}
@@ -195,6 +195,7 @@ func TestHostFilterListMatchesDeletable(t *testing.T) {
 		{"biz_group", biz1, nil, []int64{online, busy, noUpdate}},
 		{"os_family", "ubuntu", nil, []int64{idle, busy, noUpdate}},
 		{"account", "acc2", nil, []int64{idle, stale}},
+		{"agent_build_version", "v-old", nil, []int64{online, stale}},
 		{"agent_status", "online", nil, []int64{online, busy, noUpdate}},
 		{"agent_status", "offline", nil, []int64{stale}},
 		{"agent_status", "unknown", nil, []int64{idle}},
@@ -203,6 +204,7 @@ func TestHostFilterListMatchesDeletable(t *testing.T) {
 		{"upgrade_status", "none", nil, []int64{noUpdate}},
 		// 多选：重复参数应取并集。
 		{"app_code", "", []string{"APP-A", "APP-B"}, []int64{online, idle, stale, busy, noUpdate}},
+		{"agent_build_version", "", []string{"v-old", "v-new"}, []int64{online, stale, busy}},
 		{"agent_status", "", []string{"offline", "unknown"}, []int64{idle, stale}},
 		{"upgrade_status", "", []string{"failed", "none"}, []int64{stale, noUpdate}},
 	}

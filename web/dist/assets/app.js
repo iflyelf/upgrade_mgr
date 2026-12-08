@@ -150,7 +150,7 @@
     orgSelTeam: null, orgTeamMembers: null, orgTeamPerms: null, orgNewField: null,
     flyiamUsers: null, flyiamQuery: '', flyiamErr: '', hostGroupOptions: [],
     hostFacets: null, hostListFacets: null,
-    hostFilter: { app_code: [], biz_group: [], os_family: [], account: [], agent_status: [], upgrade_status: [] },
+    hostFilter: { app_code: [], biz_group: [], os_family: [], account: [], agent_status: [], upgrade_status: [], agent_build_version: [] },
     extbinDraft: null, extbinHosts: null, extbinTTL: null,
     extbinAllowPrivate: null, extbinCIDRs: null, extbinQuery: '', extbinPage: 1,
     orgUserQ: '', orgUserForm: null, orgRoleForm: null, orgGroupForm: null,
@@ -1455,7 +1455,8 @@
       state.hostFilter = {
         app_code: asList(p.app_code), biz_group: asList(p.biz_group),
         os_family: asList(p.os_family), account: asList(p.account),
-        agent_status: asList(p.agent_status), upgrade_status: asList(p.upgrade_status)
+        agent_status: asList(p.agent_status), upgrade_status: asList(p.upgrade_status),
+        agent_build_version: asList(p.agent_build_version)
       };
       state.hostPage = n('page', 1);
     } else if (r.view === 'components') {
@@ -1496,6 +1497,7 @@
       addAll('app_code', hf.app_code); addAll('biz_group', hf.biz_group);
       addAll('os_family', hf.os_family); addAll('account', hf.account);
       addAll('agent_status', hf.agent_status); addAll('upgrade_status', hf.upgrade_status);
+      addAll('agent_build_version', hf.agent_build_version);
       add('page', state.hostPage > 1 ? state.hostPage : '');
     } else if (state.view === 'components') {
       add('q', state.compQ); add('page', state.compPage > 1 ? state.compPage : '');
@@ -1876,9 +1878,18 @@
       ['failed', '升级失败'],
       ['none', '未升级']
     ];
+    // 构建版本：选项来自 Agent 版本分布，点击分布行也会自动选中。
+    var buildVersionSeen = {};
+    var buildVersionOptions = [];
+    ((state.agentStats && state.agentStats.list) || []).forEach(function (x) {
+      var v = String(x.version || '').trim();
+      if (!v || buildVersionSeen[v]) return;
+      buildVersionSeen[v] = true;
+      buildVersionOptions.push([v, v]);
+    });
     var clearAll = function () {
       state.q = '';
-      state.hostFilter = { app_code: [], biz_group: [], os_family: [], account: [], agent_status: [], upgrade_status: [] };
+      state.hostFilter = { app_code: [], biz_group: [], os_family: [], account: [], agent_status: [], upgrade_status: [], agent_build_version: [] };
       state.hostPage = 1;
       loadHosts();
     };
@@ -1925,6 +1936,7 @@
     var filterBar = h('div', { class: 'toolbar filter-bar' }, [
       hostFilterTag('agent_status', 'Agent 状态', statusOptions),
       hostFilterTag('upgrade_status', '升级状态', upgradeStatusOptions),
+      hostFilterTag('agent_build_version', '构建版本', buildVersionOptions),
       hostFilterTag('app_code', 'app_code', facetOptions('app_code'), 'app_code'),
       hostFilterTag('biz_group', '业务组', facetOptions('biz_group'), 'biz_group'),
       hostFilterTag('os_family', 'OS', osFacetOptions()),
@@ -2330,7 +2342,17 @@
     }
     var rows = (st.list || []).map(function (x) {
       return [
-        x.version || '未知',
+        x.version ? h('a', {
+          href: '#', title: '在主机列表中筛选该构建版本',
+          onclick: function (ev) {
+            ev.preventDefault();
+            state.hostFilter = state.hostFilter || {};
+            state.hostFilter.agent_build_version = [x.version];
+            state.hostPage = 1;
+            loadHosts();
+            if (window.scrollTo) window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }, [x.version]) : '未知',
         x.os || '-',
         x.arch || '-',
         x.count || 0,
@@ -6283,7 +6305,7 @@
     '清除筛选': 'Clear filters', '导出 CSV': 'Export CSV', '详情日志': 'Details',
     '启动': 'Start', '暂停': 'Pause', '推进': 'Promote', '重试': 'Retry',
     '升级 Agent': 'Upgrade Agent', '测试连接': 'Test connection',
-    '升级状态': 'Upgrade status', '升级成功': 'Upgrade succeeded',
+    '升级状态': 'Upgrade status', '升级成功': 'Upgrade succeeded', '构建版本': 'Build version',
     '升级失败': 'Upgrade failed', '未升级': 'Not upgraded',
     '自升级：未升级': 'Self-upgrade: not upgraded',
     '保存设置': 'Save settings', '保存策略': 'Save policy', '添加所选成员': 'Add selected',
@@ -6635,6 +6657,7 @@
     addAll('os_family', f.os_family);
     addAll('account', f.account);
     addAll('agent_status', f.agent_status);
+    addAll('agent_build_version', f.agent_build_version);
     addAll('upgrade_status', f.upgrade_status);
     return qs;
   }

@@ -148,6 +148,13 @@ func hostListFilter(s *svc.ServiceContext, r *http.Request) (string, []any, int)
 		i++
 	}
 	addMulti("h.account", filterValues(r, "account"))
+	// 构建版本：版本分布卡片点击后跳转筛选；旧 Agent 未上报 build_version 时回退 agent_version。
+	if vs := filterValues(r, "agent_build_version"); len(vs) > 0 {
+		p := "$" + strconv.Itoa(i)
+		where = append(where, "COALESCE(NULLIF(h.agent_build_version,''), h.agent_version) = ANY("+p+")")
+		args = append(args, pq.Array(vs))
+		i++
+	}
 
 	// agent_status 按「页面显示的有效状态」过滤，与 ListHosts 的计算规则一致：
 	// 有 Agent 且心跳超时 → offline；否则取库里的状态，空值视为 unknown。
