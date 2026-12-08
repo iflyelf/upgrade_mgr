@@ -224,6 +224,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: 检出代码（计算与二进制一致的版本号）
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
       - name: 下载构建产物
         uses: actions/download-artifact@v8.0.2
         with:
@@ -252,6 +257,39 @@ jobs:
           done
           ls -lh
 
+      - name: 生成服务端版本清单
+        run: |
+          set -euo pipefail
+          VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+          COMMIT="$(git rev-parse HEAD)"
+          export VERSION COMMIT
+          python3 - <<'PY'
+          import hashlib, json, os, glob, datetime
+          base = "https://github.com/iflyelf/upgrade_mgr/releases/latest/download"
+          bins = {}
+          for path in sorted(glob.glob("dist/upgrade-mgr-linux-*")):
+              name = os.path.basename(path)
+              if name.endswith(".tar.gz"):
+                  continue
+              arch = name.rsplit("-", 1)[-1]
+              h = hashlib.sha256(open(path, "rb").read()).hexdigest()
+              bins[f"linux-{arch}"] = {
+                  "file": name,
+                  "url": f"{base}/{name}",
+                  "sha256": h,
+                  "size": os.path.getsize(path),
+              }
+          doc = {
+              "version": os.environ["VERSION"],
+              "commit": os.environ["COMMIT"],
+              "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "binaries": bins,
+          }
+          with open("dist/version.json", "w", encoding="utf-8") as f:
+              json.dump(doc, f, ensure_ascii=False, indent=2)
+          print("version.json:", doc["version"], list(bins))
+          PY
+
       - name: 发布 Release
         uses: softprops/action-gh-release@v3.0.3
         with:
@@ -264,7 +302,11 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.exe
+            dist/upgrade-mgr-linux-amd64
+            dist/upgrade-mgr-linux-arm64
+            dist/upgrade-mgr-linux-arm
             dist/checksums.txt
+            dist/version.json
 
   #-------------------------------------------------
   # 镜像：仅 main 与手动触发推送 latest，PR/tag 不移动 latest 标签

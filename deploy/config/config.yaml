@@ -23,6 +23,13 @@ server:
   cors_origins: []            # 精确 Origin 白名单（如 https://ops.example.com）；不支持 *，设置页保存后即时生效
   metrics_token: ""           # /metrics Bearer 令牌（env METRICS_TOKEN）；留空则需登录会话
   agent_binary_dir: ./dist    # Agent 二进制目录（env AGENT_BINARY_DIR），供 /api/agent/binary/{name} 下载
+  # 服务端自升级（默认关闭；容器/K8s 请用镜像滚动更新）
+  auto_update: false
+  update_manifest_url: https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json
+  update_proxy: https://proxy.xiaonuo.live/proxy?url=
+  update_check_interval: 1h
+  update_restart_interval: 2m
+  update_service: upgrade-mgr
                               # 文件名：upgrade-agent-<os>-<arch>[-legacy][.exe]
                               # 例：upgrade-agent-linux-amd64、upgrade-agent-windows-amd64.exe
                               # 接入 Windows 主机时必须放入 windows-*.exe，否则下载 404

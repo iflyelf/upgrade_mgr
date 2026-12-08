@@ -17,6 +17,7 @@ import (
 	"github.com/iflyelf/upgrade_mgr/internal/handler"
 	"github.com/iflyelf/upgrade_mgr/internal/middleware"
 	"github.com/iflyelf/upgrade_mgr/internal/pkg/netutil"
+	"github.com/iflyelf/upgrade_mgr/internal/serverupdate"
 	"github.com/iflyelf/upgrade_mgr/internal/svc"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -65,6 +66,12 @@ func main() {
 	sc.StartAISettingsWatcher(ctx)
 	sc.StartUserFieldSync(ctx)
 	sc.StartHostMerge(ctx)
+	// 服务端自升级（默认关闭；容器/K8s 环境自动禁用，改用镜像滚动）。
+	sc.ServerUpdater = serverupdate.New(sc.DB, version, func() config.ServerConfig {
+		return sc.ConfigSnapshot().Server
+	})
+	sc.ServerUpdater.SetDrainHook(func() { sc.SetDraining(true) })
+	sc.ServerUpdater.Start(ctx)
 
 	mux := http.NewServeMux()
 	limiters := registerRoutes(mux, sc)
@@ -144,6 +151,8 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
+	// 先标记 draining，让 /ready 立即 503，负载均衡停止转发新请求。
+	sc.SetDraining(true)
 	log.Println("正在关闭...")
 
 	// 取消所有后台任务（编排器、长轮询等）
@@ -233,6 +242,9 @@ func registerRoutes(mux *http.ServeMux, sc *svc.ServiceContext) []middleware.Sto
 	mux.HandleFunc("GET /api/settings", middleware.RequireAuth(auth, middleware.RequireSuperAdmin(handler.ListSettings(sc))))
 	mux.HandleFunc("PUT /api/settings", middleware.RequireAuth(auth, middleware.RequireSuperAdmin(handler.UpdateSettings(sc))))
 	mux.HandleFunc("DELETE /api/settings/{key}", middleware.RequireAuth(auth, middleware.RequireSuperAdmin(handler.ResetSetting(sc))))
+	// 服务端自升级状态/手动检查（默认仅 superadmin 可触发重启）。
+	mux.HandleFunc("GET /api/server/update", middleware.RequireAuth(auth, middleware.RequireAdmin(handler.ServerUpdateStatus(sc))))
+	mux.HandleFunc("POST /api/server/update/check", middleware.RequireAuth(auth, middleware.RequireSuperAdmin(handler.ServerUpdateCheck(sc))))
 
 	// AI / MCP
 	// 不限方法：GET/DELETE 由处理器返回 405（2026-07-28 规范），避免落到 SPA 兜底返回 404。

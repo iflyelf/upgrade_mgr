@@ -39,6 +39,7 @@ import (
 	"github.com/iflyelf/upgrade_mgr/internal/pkg/consulmgr"
 	"github.com/iflyelf/upgrade_mgr/internal/pkg/extbinprobe"
 	"github.com/iflyelf/upgrade_mgr/internal/rbac"
+	"github.com/iflyelf/upgrade_mgr/internal/serverupdate"
 	"github.com/iflyelf/upgrade_mgr/internal/setting"
 	"github.com/iflyelf/upgrade_mgr/internal/storage"
 )
@@ -58,9 +59,13 @@ type ServiceContext struct {
 	AgentGW    *agentgw.Gateway
 	Metrics    *metrics.Collector
 	Maintainer *maintenance.Maintainer
-	RBAC       *rbac.Service
-	Audit      *audit.Logger // 审计日志
-	AIToken    *aitoken.Repo // AI 访问令牌
+	// ServerUpdater 服务端自升级（可选；未启用/容器环境为 nil 或 disabled）。
+	ServerUpdater *serverupdate.Updater
+	// draining 优雅关闭中：/ready 立即返回 503，配合负载均衡摘流。
+	draining atomic.Bool
+	RBAC     *rbac.Service
+	Audit    *audit.Logger // 审计日志
+	AIToken  *aitoken.Repo // AI 访问令牌
 	// UserFieldSync 用户字段定义自动同步（从 FlyIAM 拉取定义；不写回）。
 	UserFieldSync *userfieldsync.Service
 	// cacheRef 可选 Redis 缓存（单点/集群/哨兵）；未启用时所有读写自动降级。
@@ -829,4 +834,16 @@ func (s *ServiceContext) StartHostMerge(ctx context.Context) {
 			log.Printf("🧹 启动时自动合并重复主机：%d 台", n)
 		}
 	}()
+}
+
+// SetDraining 标记当前实例正在优雅关闭，/ready 返回 503。
+func (s *ServiceContext) SetDraining(v bool) {
+	if s != nil {
+		s.draining.Store(v)
+	}
+}
+
+// IsDraining 当前实例是否正在优雅关闭。
+func (s *ServiceContext) IsDraining() bool {
+	return s != nil && s.draining.Load()
 }

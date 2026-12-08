@@ -23,6 +23,13 @@ func Health() http.HandlerFunc {
 // 不参与就绪判断。
 func Ready(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// 自升级/优雅关闭期间立即摘流，负载均衡据此停止转发新请求。
+		if s.IsDraining() {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"draining"}`))
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := s.DB.PingContext(ctx); err != nil {

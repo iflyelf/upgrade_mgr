@@ -126,6 +126,20 @@ type ServerConfig struct {
 	TLSClientCA string `yaml:"tls_client_ca"`
 	// TLSClientAuth 客户端证书策略：none（默认）/ request（可选校验）/ require（强制）。
 	TLSClientAuth string `yaml:"tls_client_auth"`
+	// ---- 服务端自升级（后台静默，默认关闭） ----
+	// AutoUpdate 开启后后台检查 version.json，发现新版本自动下载/校验/替换并重启。
+	// 单机为短暂重启；多副本通过数据库锁按 RestartInterval 逐台滚动。
+	AutoUpdate bool `yaml:"auto_update"`
+	// UpdateManifestURL 版本清单地址；默认 GitHub latest release 的 version.json。
+	UpdateManifestURL string `yaml:"update_manifest_url"`
+	// UpdateProxy 清单/二进制下载代理；默认 proxy.xiaonuo.live。
+	UpdateProxy string `yaml:"update_proxy"`
+	// UpdateCheckInterval 检查间隔（如 1h）。
+	UpdateCheckInterval string `yaml:"update_check_interval"`
+	// UpdateRestartInterval 多副本滚动时两台实例重启的最小间隔（如 2m）。
+	UpdateRestartInterval string `yaml:"update_restart_interval"`
+	// UpdateService systemd 服务名（默认 upgrade-mgr）；为空则使用 syscall.Exec 兜底。
+	UpdateService string `yaml:"update_service"`
 }
 
 // DatabaseConfig PostgreSQL（必填）。
@@ -317,6 +331,11 @@ func Default() *Config {
 			LoginRateLimit:           0,
 			ExternalBinaryProxy:      extbin.DefaultProxyBase,
 			ExternalBinaryProxyHosts: extbin.DefaultProxyHosts(),
+			UpdateManifestURL:        "https://github.com/iflyelf/upgrade_mgr/releases/latest/download/version.json",
+			UpdateProxy:              extbin.DefaultProxyBase,
+			UpdateCheckInterval:      "1h",
+			UpdateRestartInterval:    "2m",
+			UpdateService:            "upgrade-mgr",
 		},
 		Database: DatabaseConfig{
 			Host: "localhost", Port: 5432, User: "postgres", DBName: "upgrade_mgr",
@@ -462,6 +481,12 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("EXTERNAL_BINARY_PROXY_HOSTS"); v != "" {
 		c.Server.ExternalBinaryProxyHosts = splitTrim(v)
 	}
+	setBool(&c.Server.AutoUpdate, "SERVER_AUTO_UPDATE")
+	setStr(&c.Server.UpdateManifestURL, "SERVER_UPDATE_MANIFEST_URL")
+	setStr(&c.Server.UpdateProxy, "SERVER_UPDATE_PROXY")
+	setStr(&c.Server.UpdateCheckInterval, "SERVER_UPDATE_CHECK_INTERVAL")
+	setStr(&c.Server.UpdateRestartInterval, "SERVER_UPDATE_RESTART_INTERVAL")
+	setStr(&c.Server.UpdateService, "SERVER_UPDATE_SERVICE")
 	setStr(&c.Server.ExternalBinaryTTL, "EXTERNAL_BINARY_TTL")
 	setBool(&c.Server.ExternalBinaryAllowPrivate, "EXTERNAL_BINARY_ALLOW_PRIVATE")
 	if v := os.Getenv("EXTERNAL_BINARY_ALLOW_CIDRS"); v != "" {
