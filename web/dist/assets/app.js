@@ -2934,6 +2934,7 @@
         ' C:\\Windows\\Temp\\iw.exe && C:\\Windows\\Temp\\iw.exe install --server ' + base;
       lines.push(h('div', {}, [
         hint('永久令牌：' + (d.token_prefix || '') + '。重新生成会轮换令牌，旧脚本 URL 会自动读取新令牌。'),
+        hint('命令中的控制台地址来自「设置 → 服务器 → external_url」，由服务端动态下发；未配置时才使用当前访问地址，不在页面/脚本中硬编码。'),
         codeBlock(linuxCurl, 'Linux 接入命令 · curl'),
         codeBlock(linuxWget, 'Linux 接入命令 · wget'),
         codeBlock(linuxAuto, 'Linux 接入命令 · 自动（curl → wget）'),

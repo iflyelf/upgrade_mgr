@@ -75,7 +75,8 @@ func TestWindowsOneClickCommands(t *testing.T) {
 	for _, want := range []string{
 		"Windows 一键安装 · PowerShell（含下载）",
 		"Windows 一键安装 · CMD（含下载）",
-		"certutil -urlcache -f",
+		"var base = d.base_url || ''",
+		"var winCmd = 'certutil -urlcache -f ' + (d.windows_url || '')",
 		"install --server",
 		"Net.WebClient",
 	} {

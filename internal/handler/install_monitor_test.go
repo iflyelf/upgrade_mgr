@@ -217,3 +217,24 @@ func TestInstallMonitorTokenSurvivesMissingFile(t *testing.T) {
 		t.Fatal("移除本地文件后应从数据库读到同一个令牌（多副本场景）")
 	}
 }
+
+// TestInstallMonitorPublicInfoUsesExternalURL 安装命令地址必须来自 external_url，
+// 不能使用当前请求 Host 或硬编码域名。
+func TestInstallMonitorPublicInfoUsesExternalURL(t *testing.T) {
+	sc, _ := installMonitorTestContext(t)
+	sc.Config.Server.ExternalURL = "http://console.example.com:8443/prefix"
+	req := httptest.NewRequest(http.MethodGet, "/api/agent/install-monitor/token?format=json", nil)
+	req.Host = "wrong-host.example.com"
+	info := installMonitorPublicInfo(sc, req, &installMonitorTokenFile{Token: "abcdefghijklmnop"})
+	if got := info["base_url"]; got != "http://console.example.com:8443/prefix" {
+		t.Fatalf("base_url 未取 external_url: %v", got)
+	}
+	for key, want := range map[string]string{
+		"linux_url":   "http://console.example.com:8443/prefix/api/external/binary/install-monitor.sh",
+		"windows_url": "http://console.example.com:8443/prefix/api/external/binary/install-windows-monitor.exe",
+	} {
+		if got := info[key]; got != want {
+			t.Errorf("%s = %v, want %s", key, got, want)
+		}
+	}
+}
