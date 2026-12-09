@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -100,10 +101,66 @@ func AuthCallback(s *svc.ServiceContext) http.HandlerFunc {
 		}
 		auditAnon(s, r, audit.ActionLogin, u.Username, "auth", "", nil)
 		cd.SetSession(w, token)
-		// 会话已写入 cookie，重定向回前端首页。
-		http.Redirect(w, r, "/", http.StatusFound)
+		// 会话已写入 cookie。返回带进度的成功页，播放短暂动画后再进首页，
+		// 与 consul_mgr 的 OAuth 回调页保持一致，避免“闪一下就跳走”。
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, ssoSuccessHTML)
 	}
 }
+
+// ssoSuccessHTML 是 Casdoor 回调成功页：渐变背景 + 旋转图标 + 进度条，
+// 展示「登录成功，正在跳转...」后由 JS 跳回首页；禁用 JS 时 1 秒后 meta 刷新。
+const ssoSuccessHTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录成功 - 升级管理平台</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;
+  background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.card{background:#fff;border-radius:8px;box-shadow:0 10px 36px rgba(0,0,0,.18);
+  width:420px;max-width:calc(100vw - 40px);padding:56px 48px;text-align:center}
+.spinner{width:48px;height:48px;margin:0 auto;border:4px solid #dbe7ff;border-top-color:#409eff;
+  border-radius:50%;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.title{margin:24px 0 18px;color:#606266;font-size:16px;font-weight:500}
+.progress{height:8px;background:#ebeef5;border-radius:4px;overflow:hidden}
+.progress>i{display:block;height:100%;width:0;background:#409eff;border-radius:4px;
+  transition:width .18s ease}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="spinner"></div>
+  <p class="title" id="title">正在验证登录...</p>
+  <div class="progress"><i id="bar"></i></div>
+</div>
+<script>
+(function(){
+  var bar=document.getElementById('bar');
+  var title=document.getElementById('title');
+  var progress=0;
+  var timer=setInterval(function(){
+    if(progress<90){progress+=10;bar.style.width=progress+'%';}
+  },150);
+  setTimeout(function(){
+    clearInterval(timer);
+    progress=100;
+    bar.style.width='100%';
+    title.textContent='登录成功，正在跳转...';
+  },450);
+  setTimeout(function(){location.replace('/');},1150);
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="1;url=/"></noscript>
+</body>
+</html>
+`
 
 // ssoFailMessage 把回调错误转成可在登录页展示的一句话。
 //
