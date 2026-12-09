@@ -1508,7 +1508,12 @@ server:
   非 systemd 环境只保留 `.bak`，需人工恢复。
 - **unit 自动补齐**：服务端自升级重启前会增量补齐
   `/etc/systemd/system/<update_service>.service` 的 `StartLimit*` 与资源限制，保留自定义配置；
-  单元安装在其它路径（如 `/usr/lib/systemd/system`）时需手工更新。
+  若 unit 由包管理器安装在 `/usr/lib/systemd/system`（或 `/etc` 下是符号链接），
+  会自动写入 `/etc/systemd/system/<service>.service.d/99-upgrade-mgr.conf` drop-in，
+  不改包文件；无 systemd unit 的自定义部署需手工处理。
+- **双回滚保护保持不变**：Agent 侧 watchdog 连续崩溃自动回滚旧二进制；
+  服务端侧启动失败看门狗继续负责恢复 `.bak`。若服务端看门狗无法启动，
+  本次升级会直接放弃并恢复旧二进制，避免 `StartLimitIntervalSec=0` 下坏版本无限重启。
 - **依赖**：自动回滚需要 `systemd` + `systemd-run`（或 `KillMode=process`）+ 可写的可执行文件目录；容器/K8s 不适用。
 - 接口：`GET /api/server/update`（管理员查看状态）、`POST /api/server/update/check`（superadmin 立即检查）。
 - 环境变量：`SERVER_AUTO_UPDATE`、`SERVER_UPDATE_MANIFEST_URL`、`SERVER_UPDATE_PROXY`、

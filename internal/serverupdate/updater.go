@@ -630,11 +630,20 @@ func (u *Updater) replaceAndRestart(cfg config.ServerConfig, staged, version str
 	}
 	_ = os.Chmod(u.exe, 0o755)
 	log.Printf("⬆️ 已替换服务端二进制（备份 %s），准备重启", bak)
-	// 自升级时同步 unit 的启动/资源限制，旧部署无需手工替换 service 文件。
-	refreshSystemdUnit(cfg)
 	if err := u.startRollbackWatchdog(cfg, version, bak); err != nil {
-		log.Printf("⚠️ 启动失败自动回滚看门狗未启用: %v（可人工用 %s 恢复）", err, bak)
+		// systemd 环境下 StartLimit 已按建议关闭；若看门狗也无法启动，坏版本会无限重启。
+		// 此时放弃本次升级并恢复旧二进制，避免把服务留在无法自愈的状态。
+		if strings.TrimSpace(cfg.UpdateService) != "" {
+			_ = os.Remove(u.exe + ".update-pending")
+			if rerr := restoreBinary(u.exe, bak); rerr != nil {
+				return fmt.Errorf("启动回滚看门狗失败: %v；恢复旧二进制失败: %w", err, rerr)
+			}
+			return fmt.Errorf("启动回滚看门狗失败，已恢复旧版本: %w", err)
+		}
+		log.Printf("⚠️ 启动失败自动回滚看门狗未启用: %v（未配置 update_service，继续重启）", err)
 	}
+	// 看门狗已就绪后再同步 unit 的启动/资源限制；失败只记录，不影响本次升级。
+	refreshSystemdUnit(cfg)
 	// 先摘流：/ready 返回 503，给负载均衡 5 秒停止转发新请求。
 	if u.drainHook != nil {
 		u.drainHook()
@@ -664,8 +673,11 @@ func (u *Updater) replaceAndRestart(cfg config.ServerConfig, staged, version str
 }
 
 // refreshSystemdUnit 在自升级重启前补齐 unit 的启动/资源限制。
-// 只修改 /etc/systemd/system/<update_service>.service，保留自定义配置；
-// 非 Linux、无权限或文件不存在时静默跳过，不阻断升级。
+//
+// 管理员放在 /etc/systemd/system 的普通 unit 就地合并；若 unit 由包管理器
+// 安装在 /usr/lib/systemd/system（或 /etc 下是符号链接），则写 drop-in：
+// /etc/systemd/system/<service>.service.d/99-upgrade-mgr.conf。
+// 这样不改包文件，升级发行包也不会丢失限制。失败只记录，不阻断升级。
 func refreshSystemdUnit(cfg config.ServerConfig) {
 	if runtime.GOOS != "linux" {
 		return
@@ -674,32 +686,100 @@ func refreshSystemdUnit(cfg config.ServerConfig) {
 	if service == "" {
 		return
 	}
-	path := filepath.Join("/etc/systemd/system", service+".service")
-	// 不跟随符号链接（包管理器安装的 unit 可能在 /usr/lib/systemd/system）。
-	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink != 0 {
+	const systemdDir = "/etc/systemd/system"
+	mainPath := filepath.Join(systemdDir, service+".service")
+	fragment := ""
+	if info, err := os.Lstat(mainPath); err == nil {
+		if info.Mode()&os.ModeSymlink == 0 {
+			if changed, err := mergeSystemdFile(mainPath); err != nil {
+				log.Printf("⚠️ 同步 systemd 启动/资源限制失败: %v", err)
+			} else if changed {
+				reloadSystemd()
+			}
+			return
+		}
+	}
+	fragment = systemdFragmentPath(service)
+	if fragment == "" {
 		return
 	}
+	if info, err := os.Lstat(fragment); err == nil &&
+		info.Mode()&os.ModeSymlink == 0 && strings.HasPrefix(fragment, systemdDir+"/") {
+		if changed, err := mergeSystemdFile(fragment); err != nil {
+			log.Printf("⚠️ 同步 systemd 启动/资源限制失败: %v", err)
+		} else if changed {
+			reloadSystemd()
+		}
+		return
+	}
+	// 包管理器 unit：写 drop-in，保留原始文件。
+	dropIn := filepath.Join(systemdDir, service+".service.d", "99-upgrade-mgr.conf")
+	content := strings.TrimLeft(systemdunit.Ensure("", systemdunit.Defaults()), "\n")
+	if old, err := os.ReadFile(dropIn); err == nil && string(old) == content {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(dropIn), 0o755); err != nil {
+		log.Printf("⚠️ 创建 systemd drop-in 目录失败: %v", err)
+		return
+	}
+	if err := os.WriteFile(dropIn, []byte(content), 0o644); err != nil {
+		log.Printf("⚠️ 写入 systemd drop-in 失败: %v", err)
+		return
+	}
+	reloadSystemd()
+	log.Printf("✅ 已写入 systemd 资源限制 drop-in: %s", dropIn)
+}
+
+// mergeSystemdFile 就地合并 unit；返回是否有变化。
+func mergeSystemdFile(path string) (bool, error) {
 	old, err := os.ReadFile(path)
 	if err != nil {
-		return
+		return false, err
 	}
 	updated := systemdunit.Ensure(string(old), systemdunit.Defaults())
 	if updated == string(old) {
-		return
+		return false, nil
 	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
 	if err := os.WriteFile(path, []byte(updated), mode); err != nil {
-		log.Printf("⚠️ 同步 systemd 启动/资源限制失败: %v", err)
-		return
-	}
-	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
-		log.Printf("⚠️ systemctl daemon-reload 失败: %v %s", err, strings.TrimSpace(string(out)))
-		return
+		return false, err
 	}
 	log.Printf("✅ 已同步 systemd 启动限制/资源限制: %s", path)
+	return true, nil
+}
+
+// systemdFragmentPath 查询 systemd 实际加载的 unit 路径（兼容包管理器安装）。
+func systemdFragmentPath(service string) string {
+	out, err := exec.Command("systemctl", "show", "-p", "FragmentPath", "--value", service).Output()
+	if err != nil {
+		return ""
+	}
+	s := strings.TrimSpace(string(out))
+	// 老版本 systemd 不支持 --value，输出仍带 "FragmentPath=" 前缀。
+	if i := strings.Index(s, "FragmentPath="); i >= 0 {
+		s = strings.TrimSpace(s[i+len("FragmentPath="):])
+	}
+	return s
+}
+
+func reloadSystemd() {
+	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
+		log.Printf("⚠️ systemctl daemon-reload 失败: %v %s", err, strings.TrimSpace(string(out)))
+	}
+}
+
+// restoreBinary 用备份恢复可执行文件（放弃本次升级时使用）。
+func restoreBinary(exe, bak string) error {
+	if _, err := os.Stat(bak); err != nil {
+		return err
+	}
+	if err := os.Remove(exe); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.Rename(bak, exe)
 }
 
 func (u *Updater) setError(err error) {

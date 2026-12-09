@@ -171,3 +171,26 @@ func TestFailedRecently(t *testing.T) {
 		t.Fatal("手动清除后不应再跳过")
 	}
 }
+
+// TestRestoreBinary 回滚看门狗无法启动时，必须能恢复 .bak 旧二进制。
+func TestRestoreBinary(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "upgrade-mgr")
+	bak := exe + ".bak"
+	if err := os.WriteFile(exe, []byte("new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bak, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreBinary(exe, bak); err != nil {
+		t.Fatalf("恢复失败: %v", err)
+	}
+	got, err := os.ReadFile(exe)
+	if err != nil || string(got) != "old" {
+		t.Fatalf("恢复后内容 = %q, err=%v", got, err)
+	}
+	if _, err := os.Stat(bak); !os.IsNotExist(err) {
+		t.Fatalf(".bak 应已移回，stat err=%v", err)
+	}
+}
