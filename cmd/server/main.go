@@ -287,6 +287,8 @@ func registerRoutes(mux *http.ServeMux, sc *svc.ServiceContext) []middleware.Sto
 	// Linux 脚本已加入外部文件白名单（install-monitor.sh），由 ExternalBinaryDownload
 	// 统一缓存/内置兜底；脚本/安装器均从控制台内网地址拉取，不依赖公网。
 	mux.HandleFunc("GET /api/external/binary/install-windows-monitor.exe", handler.InstallWindowsMonitorExe(sc))
+	// Windows 短引导脚本：供 CMD 一键下载并安装。
+	mux.HandleFunc("GET /api/install-win.cmd", handler.InstallMonitorWindowsCmd(sc))
 	mux.HandleFunc("GET /api/agent/install-monitor/token", handler.InstallMonitorTokenGet(sc))
 	mux.HandleFunc("POST /api/agent/install-monitor/token",
 		middleware.RequireAuth(auth, middleware.RequireAdmin(handler.InstallMonitorTokenCreate(sc))))

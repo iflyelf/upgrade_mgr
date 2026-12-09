@@ -64,3 +64,23 @@ func TestInstallScriptProvidesCurlAndWget(t *testing.T) {
 		}
 	}
 }
+
+// TestWindowsOneClickCommands Windows 区域需提供 PowerShell 下载安装与 CMD 短命令。
+func TestWindowsOneClickCommands(t *testing.T) {
+	src, err := os.ReadFile("dist/assets/app.js")
+	if err != nil {
+		t.Fatalf("读取 app.js 失败: %v", err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		"Windows 一键安装 · PowerShell（含下载）",
+		"Windows 一键安装 · CMD（短命令）",
+		"/api/install-win.cmd",
+		"certutil -urlcache -f",
+		"Net.WebClient",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js 缺少 Windows 一键安装文案: %q", want)
+		}
+	}
+}

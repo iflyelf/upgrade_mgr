@@ -2890,7 +2890,7 @@
     }
     var lines = [
       h('h3', { style: 'margin-top:18px' }, ['生成接入脚本（自动化）']),
-      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入提供 curl、wget 与自动回退（curl 失败切 wget）三种命令，按目标机情况选择，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
+      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入提供 curl、wget 与自动回退（curl 失败切 wget）三种命令，按目标机情况选择，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；Windows 另提供含下载的 PowerShell / CMD 一键命令；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
       state.installScriptErr ? h('div', { class: 'err', role: 'alert' }, [state.installScriptErr]) : null,
       h('div', { class: 'toolbar' }, [
         h('button', {
@@ -2923,7 +2923,14 @@
         'bash "$f" install -y' + linuxServer,
         ')'
       ].join('\n');
-      var win = 'install-windows-monitor.exe install -y --server "' + base + '"';
+      var winLocal = 'install-windows-monitor.exe install --server "' + base + '"';
+      var winCmdUrl = d.windows_cmd_url || (base + '/api/install-win.cmd');
+      // PowerShell 2.0 兼容（Server 2008 R2）：用 .NET WebClient 下载，不使用 iwr。
+      var winPs = '$f="$env:TEMP' + '\\install-windows-monitor.exe"; ' +
+        '(New-Object Net.WebClient).DownloadFile(\'' + (d.windows_url || '') + '\',$f); ' +
+        '& $f install --server \'' + base + '\'';
+      // 短命令：下载引导脚本后执行，脚本内部已带控制台地址与 --server。
+      var winCmd = 'certutil -urlcache -f "' + winCmdUrl + '" C:\\Windows\\Temp\\iw.cmd && C:\\Windows\\Temp\\iw.cmd';
       lines.push(h('div', {}, [
         hint('永久令牌：' + (d.token_prefix || '') + '。重新生成会轮换令牌，旧脚本 URL 会自动读取新令牌。'),
         codeBlock(linuxCurl, 'Linux 接入命令 · curl'),
@@ -2931,7 +2938,9 @@
         codeBlock(linuxAuto, 'Linux 接入命令 · 自动（curl → wget）'),
         hint('Windows 安装器下载地址（在目标机以管理员 PowerShell/CMD 运行）：'),
         codeBlock(d.windows_url || '', 'Windows 安装器地址'),
-        codeBlock(win, 'Windows 安装命令'),
+        codeBlock(winPs, 'Windows 一键安装 · PowerShell（含下载）'),
+        codeBlock(winCmd, 'Windows 一键安装 · CMD（短命令）'),
+        codeBlock(winLocal, 'Windows 安装命令（已下载安装器）'),
         hint('⚠️ 安装脚本与令牌接口无鉴权，仅限内网使用；请在防火墙限制访问来源。')
       ]));
     }

@@ -2234,13 +2234,22 @@ curl -fsSL -m 3 --retry 3 "http://<控制台地址>/api/external/binary/install-
   | bash -s -- install -y --server "http://<控制台地址>"
 ```
 
-```text
-# Windows（安装器同时支持 install / update / uninstall / status）
-http://<控制台地址>/api/external/binary/install-windows-monitor.exe
-install-windows-monitor.exe install -y --server http://<控制台地址>
+```powershell
+# Windows 一键安装（PowerShell 2.0+，含下载；Server 2008 R2 也可用）
+# <控制台地址> 取自「设置 → 服务器 → external_url」
+$f="$env:TEMP\install-windows-monitor.exe"
+(New-Object Net.WebClient).DownloadFile('http://<控制台地址>/api/external/binary/install-windows-monitor.exe',$f)
+& $f install --server 'http://<控制台地址>'
+```
+
+```bat
+REM Windows 短命令（CMD）：下载引导脚本后自动安装，地址已内置
+certutil -urlcache -f "http://<控制台地址>/api/install-win.cmd" C:\Windows\Temp\iw.cmd && C:\Windows\Temp\iw.cmd
 ```
 
 - Linux 安装 Agent + Node Exporter；Windows 安装 Agent + Windows Exporter；安装/更新始终 `--force` 重新注册主机，可重复执行。
+- Windows 新增 `/api/install-win.cmd` 短引导脚本：内部已带控制台地址，先下载安装器再执行
+  `install --server`，方便 CMD 一键安装；安装参数只需要 `install --server`。
 - 安装/更新会**先安装/更新 Agent，再清理旧监控**，避免旧监控卸载过程中失联；Linux 脚本和 Windows 安装器在终端无参数运行都会显示 1 安装 / 2 更新 / 3 卸载 / 4 状态 / 0 退出的数字菜单。
 - 安装前会清理旧监控：Linux 已把原 `qxbdown` 安装脚本的卸载逻辑内置到 `install-monitor.sh`（原命令保留在注释中，不再依赖 qxbdown 脚本）；Windows 清理旧 Zabbix 服务/目录/注册表/计划任务。相关代码带 `LEGACY-CLEANUP` 注释，迁移完成后可删除。
 - `install-monitor.sh` 已加入「外部文件」白名单，可在「运维 → 外部文件」刷新/上传；平台无法出网时自动使用随服务端发布的内置版本，无需手工缓存。
