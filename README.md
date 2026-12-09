@@ -35,7 +35,7 @@
 - CI（GitHub Actions 多架构交叉编译发布 amd64/arm64/arm）
 
 **P4 自升级与生产完善**
-- **Agent 自升级**：服务端按二进制 SHA256 判断旧 Agent → 下发 `self_update` → 下载校验 → 备份 → 替换 → exit(75) 触发重启；新版本心跳按目标哈希自动确认成功；watchdog 检测连续崩溃（≥3次）自动回滚旧版本
+- **Agent 自升级**：服务端按二进制 SHA256 判断旧 Agent → 下发 `self_update` → 下载校验 → 备份 → 替换 → exit(75) 触发重启；新版本心跳按目标哈希自动确认成功；watchdog 检测连续崩溃（≥3次）自动回滚旧版本；自升级/启动时自动刷新 systemd/upstart/SCM 配置，旧 unit 自动补齐 StartLimit 与资源限制
 - **无需逐台登录**：管理员可在主机页一键升级全部旧 Agent，或开启 `agent.auto_update` 在心跳/注册时自动下发；旧 Agent 的签名路径不匹配会被自动探测并重试，无需手工修改 `agents.signature_modes`
 - **Consul Meta 回写**：升级成功后回写服务实例 Meta（`upgraded_version`），供 consul_mgr 展示最新版本
 - **enroll-token 生成**：管理员生成一次性注册令牌 + 一键安装命令（`GET /api/agent/enroll-token`）；另支持页面生成永久/自定义到期、可注销的自动化注册令牌
@@ -1117,23 +1117,48 @@ Agent 安装命令里的 `--server` 使用同一地址：
 **systemd 单元**（`/etc/systemd/system/upgrade-mgr.service`）：
 
 ```ini
+# [Unit] 服务描述、启动顺序与启动限制
 [Unit]
+# 描述服务
 Description=Upgrade Manager
+# 在网络与 PostgreSQL 就绪后启动
 After=network.target postgresql.service
+# 禁用启动频率限制的时间窗口
+StartLimitIntervalSec=0
+# 禁用启动尝试的次数限制
+StartLimitBurst=0
 
 [Service]
+# 启动类型：主进程前台运行
 Type=simple
+# 启动服务用户
 User=upgrade
+# 工作目录（二进制与配置目录）
 WorkingDirectory=/opt/upgrade-mgr
+# 启动命令
 ExecStart=/opt/upgrade-mgr/upgrade-mgr -c /opt/upgrade-mgr/config.yaml
+# 环境变量文件
 EnvironmentFile=/opt/upgrade-mgr/.env
+# 异常退出自动重启（服务端自升级依赖该策略）
 Restart=always
+# 重启等待秒数
 RestartSec=5
 # 自升级回滚看门狗在重启时要能存活；服务本身不 fork 常驻子进程。
 # 以 root 运行或配置了 sudo -n 时可省略，程序会优先用 systemd-run 起独立单元。
 KillMode=process
 
+# ***** 资源限制 *****
+# 系统任务数限制
+TasksMax=infinity
+# 核心转储限制
+LimitCORE=infinity
+# 打开文件数限制
+LimitNOFILE=infinity
+# 进程数限制
+LimitNPROC=infinity
+
 [Install]
+# 表示该服务所在的 Target
 WantedBy=multi-user.target
 ```
 
@@ -1407,8 +1432,10 @@ Agent 注册/心跳会上报 `build_version`、自身二进制 SHA256（`build_h
 
 **服务配置自动刷新**：Agent 启动和自升级前会检查并自动更新 systemd / upstart / Windows SCM
 服务配置中的 `ExecStart`/`exec` 行，把最新的 `--log`、`--log-max-mb`、`--log-backups`
-写入服务配置；只替换命令/日志相关行，保留其他自定义配置。旧版 upstart 的 stderr 重定向
-和外部 logrotate 也会自动清理。无需手工重装 Agent 或修改 unit/init 文件。
+写入服务配置；同时为 systemd unit 补齐 `StartLimitIntervalSec=0`、`StartLimitBurst=0`、
+`TasksMax/LimitCORE/LimitNOFILE/LimitNPROC=infinity`，旧模板写在 `[Service]` 的
+`StartLimit*` 会自动移到 `[Unit]`。只增量更新这些托管项，保留 `Environment` 等自定义配置。
+旧版 upstart 的 stderr 重定向和外部 logrotate 也会自动清理。无需手工重装 Agent 或修改 unit/init 文件。
 
 **升级期间不掉线**：自升级开始时会申请维护租约（`hosts.maintenance_until`），主机列表在
 租约内保持「升级中」状态，不会因为服务重启窗口（SCM 5 秒 / systemd/upstart 重启）而
@@ -1479,6 +1506,9 @@ server:
   看门狗优先用 `systemd-run` 起独立临时单元（root，或允许 `sudo -n systemd-run`）；
   服务以非 root 运行时，单元需配置 `KillMode=process`，否则 systemd 重启时会连同看门狗一起杀掉。
   非 systemd 环境只保留 `.bak`，需人工恢复。
+- **unit 自动补齐**：服务端自升级重启前会增量补齐
+  `/etc/systemd/system/<update_service>.service` 的 `StartLimit*` 与资源限制，保留自定义配置；
+  单元安装在其它路径（如 `/usr/lib/systemd/system`）时需手工更新。
 - **依赖**：自动回滚需要 `systemd` + `systemd-run`（或 `KillMode=process`）+ 可写的可执行文件目录；容器/K8s 不适用。
 - 接口：`GET /api/server/update`（管理员查看状态）、`POST /api/server/update/check`（superadmin 立即检查）。
 - 环境变量：`SERVER_AUTO_UPDATE`、`SERVER_UPDATE_MANIFEST_URL`、`SERVER_UPDATE_PROXY`、

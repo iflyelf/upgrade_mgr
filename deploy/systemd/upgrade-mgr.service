@@ -1,14 +1,28 @@
+# [Unit] 服务描述、启动顺序与启动限制
 [Unit]
+# 描述服务
 Description=Upgrade Manager - 灰度升级控制平台
+# 项目文档地址
 Documentation=https://github.com/iflyelf/upgrade_mgr
+# 在网络与 PostgreSQL 就绪后启动
 After=network.target postgresql.service
+# 禁用启动频率限制的时间窗口
+StartLimitIntervalSec=0
+# 禁用启动尝试的次数限制
+StartLimitBurst=0
 
 [Service]
+# 启动类型：主进程前台运行
 Type=simple
+# 启动服务用户
 User=root
+# 工作目录（二进制与配置目录）
 WorkingDirectory=/opt/upgrade-mgr
+# 启动命令
 ExecStart=/usr/local/bin/upgrade-mgr -c /etc/upgrade-mgr/config.yaml
+# 异常退出自动重启（服务端自升级依赖该策略）
 Restart=always
+# 重启等待秒数
 RestartSec=5
 
 # 自升级回滚看门狗需在服务重启时存活（服务本身不 fork 常驻子进程）。
@@ -28,5 +42,16 @@ StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=upgrade-mgr
 
+# ***** 资源限制 *****
+# 系统任务数限制
+TasksMax=infinity
+# 核心转储限制
+LimitCORE=infinity
+# 打开文件数限制
+LimitNOFILE=infinity
+# 进程数限制
+LimitNPROC=infinity
+
 [Install]
+# 表示该服务所在的 Target
 WantedBy=multi-user.target

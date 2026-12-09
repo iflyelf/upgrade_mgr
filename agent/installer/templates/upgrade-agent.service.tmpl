@@ -1,16 +1,48 @@
+# [Unit] 服务描述与启动顺序
 [Unit]
+# 描述服务
 Description=Upgrade Agent (upgrade_mgr)
-After=network.target
+# 项目文档地址
+Documentation=https://github.com/iflyelf/upgrade_mgr
+# 在网络就绪后启动
+After=network-online.target
+Wants=network-online.target
+# 禁用启动频率限制的时间窗口（自升级/崩溃重启不触发 start-limit）
+StartLimitIntervalSec=0
+# 禁用启动尝试的次数限制
+StartLimitBurst=0
 
 [Service]
+# 启动类型：主进程前台运行
 Type=simple
+# 启动命令（安装器/Agent 自升级时自动刷新）
 ExecStart={{.BinPath}} run --server {{.ServerURL}} --state {{.StatePath}}
+# 异常退出自动重启（自升级 exit(75) 依赖该策略）
 Restart=always
+# 重启等待秒数
 RestartSec=3
-StartLimitIntervalSec=0
+# 停止方式：仅向主进程发送 SIGTERM
 KillMode=mixed
-# 可选僵死检测（Agent 已实现 sd_notify）：
-# WatchdogSec=60
+# 停止信号
+KillSignal=SIGTERM
+# 等待 30 秒后强制终止
+TimeoutStopSec=30
+# 服务日志标识
+SyslogIdentifier=upgrade-agent
+# 标准输出/错误写入 journal
+StandardOutput=journal
+StandardError=journal
+
+# ***** 资源限制 *****
+# 系统任务数限制
+TasksMax=infinity
+# 核心转储限制
+LimitCORE=infinity
+# 打开文件数限制
+LimitNOFILE=infinity
+# 进程数限制
+LimitNPROC=infinity
 
 [Install]
+# 表示该服务所在的 Target
 WantedBy=multi-user.target

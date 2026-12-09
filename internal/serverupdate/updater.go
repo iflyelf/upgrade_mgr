@@ -33,6 +33,7 @@ import (
 	"github.com/iflyelf/upgrade_mgr/internal/config"
 	"github.com/iflyelf/upgrade_mgr/internal/pkg/extbin"
 	"github.com/iflyelf/upgrade_mgr/internal/pkg/pglock"
+	"github.com/iflyelf/upgrade_mgr/internal/pkg/systemdunit"
 )
 
 const (
@@ -629,6 +630,8 @@ func (u *Updater) replaceAndRestart(cfg config.ServerConfig, staged, version str
 	}
 	_ = os.Chmod(u.exe, 0o755)
 	log.Printf("⬆️ 已替换服务端二进制（备份 %s），准备重启", bak)
+	// 自升级时同步 unit 的启动/资源限制，旧部署无需手工替换 service 文件。
+	refreshSystemdUnit(cfg)
 	if err := u.startRollbackWatchdog(cfg, version, bak); err != nil {
 		log.Printf("⚠️ 启动失败自动回滚看门狗未启用: %v（可人工用 %s 恢复）", err, bak)
 	}
@@ -658,6 +661,45 @@ func (u *Updater) replaceAndRestart(cfg config.ServerConfig, staged, version str
 		return fmt.Errorf("重启失败（已恢复旧二进制）: %w", err)
 	}
 	return nil
+}
+
+// refreshSystemdUnit 在自升级重启前补齐 unit 的启动/资源限制。
+// 只修改 /etc/systemd/system/<update_service>.service，保留自定义配置；
+// 非 Linux、无权限或文件不存在时静默跳过，不阻断升级。
+func refreshSystemdUnit(cfg config.ServerConfig) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	service := strings.TrimSpace(cfg.UpdateService)
+	if service == "" {
+		return
+	}
+	path := filepath.Join("/etc/systemd/system", service+".service")
+	// 不跟随符号链接（包管理器安装的 unit 可能在 /usr/lib/systemd/system）。
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	updated := systemdunit.Ensure(string(old), systemdunit.Defaults())
+	if updated == string(old) {
+		return
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := os.WriteFile(path, []byte(updated), mode); err != nil {
+		log.Printf("⚠️ 同步 systemd 启动/资源限制失败: %v", err)
+		return
+	}
+	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
+		log.Printf("⚠️ systemctl daemon-reload 失败: %v %s", err, strings.TrimSpace(string(out)))
+		return
+	}
+	log.Printf("✅ 已同步 systemd 启动限制/资源限制: %s", path)
 }
 
 func (u *Updater) setError(err error) {

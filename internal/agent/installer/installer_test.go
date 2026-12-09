@@ -128,6 +128,12 @@ func TestSystemdTemplateIncludesLogFlags(t *testing.T) {
 		"--log /var/log/upgrade-agent.log",
 		"--log-max-mb 10",
 		"--log-backups 5",
+		"StartLimitIntervalSec=0",
+		"StartLimitBurst=0",
+		"TasksMax=infinity",
+		"LimitCORE=infinity",
+		"LimitNOFILE=infinity",
+		"LimitNPROC=infinity",
 	} {
 		if !strings.Contains(string(content), want) {
 			t.Fatalf("systemd 模板缺少 %q:\n%s", want, content)

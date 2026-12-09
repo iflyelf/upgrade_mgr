@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/iflyelf/upgrade_mgr/internal/agent/osinfo"
+	"github.com/iflyelf/upgrade_mgr/internal/pkg/systemdunit"
 )
 
 // installPlatform 按 init 类型写服务并启动。
@@ -94,8 +95,11 @@ func refreshPlatform(opts Options, info osinfo.Info) (bool, error) {
 			}
 			return false, err
 		}
+		// 自升级/启动时同步托管指令：旧版本 unit 可能缺少 StartLimit 与资源限制。
+		// Ensure 只增量更新这些指令，保留 Environment 等自定义配置。
+		updated := systemdunit.Ensure(string(old), systemdunit.Defaults())
 		expected := "ExecStart=" + opts.BinPath + " " + serviceArgs(opts)
-		updated, found := replaceServiceLine(string(old), "ExecStart=", expected)
+		updated, found := replaceServiceLine(updated, "ExecStart=", expected)
 		if !found {
 			rendered, rerr := render("upgrade-agent.service.tmpl", opts)
 			if rerr != nil {
