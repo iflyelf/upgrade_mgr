@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -238,14 +237,13 @@ func installMonitorPublicInfo(s *svc.ServiceContext, r *http.Request, f *install
 		prefix = prefix[:automationTokenPrefixKeep]
 	}
 	return map[string]any{
-		"id":              f.ID,
-		"token_prefix":    prefix + "…",
-		"created_at":      f.CreatedAt,
-		"base_url":        base,
-		"linux_url":       base + "/api/external/binary/install-monitor.sh",
-		"windows_url":     base + "/api/external/binary/install-windows-monitor.exe",
-		"windows_cmd_url": base + "/api/install-win.cmd",
-		"token_endpoint":  base + "/api/agent/install-monitor/token",
+		"id":             f.ID,
+		"token_prefix":   prefix + "…",
+		"created_at":     f.CreatedAt,
+		"base_url":       base,
+		"linux_url":      base + "/api/external/binary/install-monitor.sh",
+		"windows_url":    base + "/api/external/binary/install-windows-monitor.exe",
+		"token_endpoint": base + "/api/agent/install-monitor/token",
 	}
 }
 
@@ -360,37 +358,5 @@ func InstallWindowsMonitorExe(s *svc.ServiceContext) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/vnd.microsoft.portable-executable")
 		w.Header().Set("Content-Disposition", "attachment; filename=install-windows-monitor.exe")
 		http.ServeContent(w, r, "install-windows-monitor.exe", info.ModTime(), f)
-	}
-}
-
-// installMonitorWindowsCmd 是 Windows 一键安装引导脚本（.cmd）。
-//
-// 把控制台地址固化在脚本里，交互式 CMD 只需先下载并执行这个短命令，
-// 无需手动拼接长 PowerShell 参数。
-const installMonitorWindowsCmd = `@echo off
-setlocal EnableExtensions
-set "S=__BASE__"
-set "F=C:\Windows\Temp\install-windows-monitor.exe"
-del /f /q "%F%" 2>nul
-certutil -urlcache -f "%S%/api/external/binary/install-windows-monitor.exe" "%F%" >nul 2>&1
-if exist "%F%" for %%A in ("%F%") do if %%~zA LSS 1000 del /f /q "%F%"
-if not exist "%F%" powershell -NoProfile -ExecutionPolicy Bypass -Command "(New-Object Net.WebClient).DownloadFile('%S%/api/external/binary/install-windows-monitor.exe','%F%')"
-if not exist "%F%" (
-  echo [install-win] 下载安装器失败，请检查控制台地址与网络
-  exit /b 1
-)
-"%F%" install --server "%S%"
-`
-
-// InstallMonitorWindowsCmd 输出 Windows 一键安装引导脚本（无鉴权，仅含控制台地址）。
-func InstallMonitorWindowsCmd(s *svc.ServiceContext) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		snap := s.ConfigSnapshot()
-		base := installBaseURL(snap.Server.ExternalURL, r, snap.Server.TrustProxy)
-		script := strings.ReplaceAll(installMonitorWindowsCmd, "__BASE__", base)
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", `attachment; filename="install-win.cmd"`)
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(w, script)
 	}
 }

@@ -113,10 +113,9 @@ func TestInstallMonitorTokenLifecycle(t *testing.T) {
 	}
 	var scriptInfo struct {
 		Data struct {
-			TokenPrefix   string `json:"token_prefix"`
-			LinuxURL      string `json:"linux_url"`
-			WindowsURL    string `json:"windows_url"`
-			WindowsCmdURL string `json:"windows_cmd_url"`
+			TokenPrefix string `json:"token_prefix"`
+			LinuxURL    string `json:"linux_url"`
+			WindowsURL  string `json:"windows_url"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(infoRec.Body.Bytes(), &scriptInfo); err != nil {
@@ -124,8 +123,7 @@ func TestInstallMonitorTokenLifecycle(t *testing.T) {
 	}
 	if scriptInfo.Data.TokenPrefix == "" ||
 		!strings.Contains(scriptInfo.Data.LinuxURL, "install-monitor.sh") ||
-		!strings.Contains(scriptInfo.Data.WindowsURL, "install-windows-monitor.exe") ||
-		!strings.Contains(scriptInfo.Data.WindowsCmdURL, "install-win.cmd") {
+		!strings.Contains(scriptInfo.Data.WindowsURL, "install-windows-monitor.exe") {
 		t.Fatalf("脚本信息不完整: %+v", scriptInfo.Data)
 	}
 
@@ -217,34 +215,5 @@ func TestInstallMonitorTokenSurvivesMissingFile(t *testing.T) {
 	second := readInstallMonitorTokenHTTP(t, sc)
 	if second != first {
 		t.Fatal("移除本地文件后应从数据库读到同一个令牌（多副本场景）")
-	}
-}
-
-// TestInstallMonitorWindowsCmd Windows 短引导脚本必须内置控制台地址，
-// 并完成「下载安装器 → 静默安装」两步，供 Zabbix system.run 直接调用。
-func TestInstallMonitorWindowsCmd(t *testing.T) {
-	sc, _ := installMonitorTestContext(t)
-	sc.Config.Server.ExternalURL = "http://console.example.com"
-	req := httptest.NewRequest(http.MethodGet, "/api/install-win.cmd", nil)
-	rec := httptest.NewRecorder()
-	InstallMonitorWindowsCmd(sc)(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("状态码 = %d: %s", rec.Code, rec.Body.String())
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		`set "S=http://console.example.com"`,
-		`%S%/api/external/binary/install-windows-monitor.exe`,
-		`install --server "%S%"`,
-		"certutil -urlcache",
-		"Net.WebClient",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("Windows 引导脚本缺少 %q:\n%s", want, body)
-		}
-	}
-	// 批处理 for 循环变量 %%A 是正常语法，这里只确认平台地址已展开。
-	if strings.Contains(body, "__BASE__") {
-		t.Error("引导脚本未展开控制台地址")
 	}
 }

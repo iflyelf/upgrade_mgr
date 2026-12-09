@@ -65,7 +65,7 @@ func TestInstallScriptProvidesCurlAndWget(t *testing.T) {
 	}
 }
 
-// TestWindowsOneClickCommands Windows 区域需提供 PowerShell 下载安装与 CMD 短命令。
+// TestWindowsOneClickCommands Windows 区域需提供显式带 --server 的 PowerShell / CMD 一键安装命令。
 func TestWindowsOneClickCommands(t *testing.T) {
 	src, err := os.ReadFile("dist/assets/app.js")
 	if err != nil {
@@ -74,9 +74,9 @@ func TestWindowsOneClickCommands(t *testing.T) {
 	body := string(src)
 	for _, want := range []string{
 		"Windows 一键安装 · PowerShell（含下载）",
-		"Windows 一键安装 · CMD（短命令）",
-		"/api/install-win.cmd",
+		"Windows 一键安装 · CMD（含下载）",
 		"certutil -urlcache -f",
+		"install --server",
 		"Net.WebClient",
 	} {
 		if !strings.Contains(body, want) {
