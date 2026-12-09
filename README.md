@@ -1514,6 +1514,8 @@ server:
 - **双回滚保护保持不变**：Agent 侧 watchdog 连续崩溃自动回滚旧二进制；
   服务端侧启动失败看门狗继续负责恢复 `.bak`。若服务端看门狗无法启动，
   本次升级会直接放弃并恢复旧二进制，避免 `StartLimitIntervalSec=0` 下坏版本无限重启。
+  自升级只增量刷新 systemd/upstart/SCM 配置，**不会删除或替换原有 cron / 计划任务 watchdog**；
+  已有 watchdog 文件、服务和自定义 unit 配置均保留。
 - **依赖**：自动回滚需要 `systemd` + `systemd-run`（或 `KillMode=process`）+ 可写的可执行文件目录；容器/K8s 不适用。
 - 接口：`GET /api/server/update`（管理员查看状态）、`POST /api/server/update/check`（superadmin 立即检查）。
 - 环境变量：`SERVER_AUTO_UPDATE`、`SERVER_UPDATE_MANIFEST_URL`、`SERVER_UPDATE_PROXY`、

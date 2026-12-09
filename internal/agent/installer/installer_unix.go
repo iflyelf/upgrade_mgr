@@ -82,7 +82,8 @@ func isServiceProcess() bool { return os.Getppid() == 1 }
 
 // refreshPlatform 自升级时刷新已存在的服务配置，不重启服务。
 //
-// 只替换 ExecStart / exec 行与 respawn limit，保留服务文件中的其他自定义内容；
+// 只替换 ExecStart / exec 行、补齐托管限制并修正 respawn limit，保留服务文件中的
+// 其他自定义内容；不创建/删除/替换已有的 cron 或计划任务 watchdog。
 // 旧版 upstart 的 script + stderr 重定向会被替换为 Agent 自写日志的 exec 行。
 func refreshPlatform(opts Options, info osinfo.Info) (bool, error) {
 	switch info.Init {

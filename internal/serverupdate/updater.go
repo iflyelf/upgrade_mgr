@@ -677,7 +677,8 @@ func (u *Updater) replaceAndRestart(cfg config.ServerConfig, staged, version str
 // 管理员放在 /etc/systemd/system 的普通 unit 就地合并；若 unit 由包管理器
 // 安装在 /usr/lib/systemd/system（或 /etc 下是符号链接），则写 drop-in：
 // /etc/systemd/system/<service>.service.d/99-upgrade-mgr.conf。
-// 这样不改包文件，升级发行包也不会丢失限制。失败只记录，不阻断升级。
+// 这样不改包文件，升级发行包也不会丢失限制。只增量处理托管指令，
+// 不删除/替换已有 watchdog 或自定义 unit 内容。失败只记录，不阻断升级。
 func refreshSystemdUnit(cfg config.ServerConfig) {
 	if runtime.GOOS != "linux" {
 		return
