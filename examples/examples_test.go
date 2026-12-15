@@ -136,6 +136,9 @@ func TestInstallMonitorScriptSyntax(t *testing.T) {
 		"node-exporter-install.sh",
 		"LEGACY-CLEANUP",
 		"--force",
+		"install|update|agent|uninstall|status",
+		"仅安装/更新 Agent",
+		"未安装 Node Exporter",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("脚本缺少 %q", want)

@@ -50,3 +50,16 @@ func TestResolveServerNoDefault(t *testing.T) {
 		t.Fatalf("应读取外部地址环境变量，实际 %q", got)
 	}
 }
+
+// TestParseArgsAgentAction 仅接入 Agent 的动作参数必须可解析；原有动作保持不变。
+func TestParseArgsAgentAction(t *testing.T) {
+	for _, action := range []string{"install", "update", "agent", "uninstall", "status"} {
+		o, err := parseArgs([]string{action, "--server", "http://mgr.example.com"})
+		if err != nil {
+			t.Fatalf("%s 解析失败: %v", action, err)
+		}
+		if o.Action != action || o.Server != "http://mgr.example.com" {
+			t.Fatalf("%s 解析结果 = %+v", action, o)
+		}
+	}
+}

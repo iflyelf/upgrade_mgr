@@ -4,6 +4,7 @@
 # 用法：
 #   curl -fsSL "http://<控制台>/api/external/binary/install-monitor.sh" | bash -s -- install -y --server "http://<控制台>"
 #   wget -qO- "http://<控制台>/api/external/binary/install-monitor.sh" | bash -s -- install -y --server "http://<控制台>"
+#   curl -fsSL ".../install-monitor.sh" | bash -s -- agent --server ...   # 仅接入 Agent（不装 Node Exporter）
 #   curl -fsSL ".../install-monitor.sh" | bash -s -- update  --server ...
 #   curl -fsSL ".../install-monitor.sh" | bash -s -- uninstall -y --server ...
 #   bash install-monitor.sh status --server ...
@@ -32,7 +33,7 @@ AGENT_BIN="/usr/local/bin/upgrade-agent"
 
 usage() {
   cat <<'USAGE'
-用法: install-monitor.sh [install|update|uninstall|status] [-y|--yes] [--server URL] [--token TOKEN] [--arch ARCH]
+用法: install-monitor.sh [install|update|agent|uninstall|status] [-y|--yes] [--server URL] [--token TOKEN] [--arch ARCH]
 
 无参数在终端运行会显示数字菜单（1 安装 / 2 更新 / 3 卸载 / 4 状态 / 0 退出）；
 通过 curl ... | bash 管道执行且未指定动作时，默认执行 install。
@@ -40,6 +41,7 @@ usage() {
 动作:
   install     安装/覆盖安装 Agent + Node Exporter（默认）
   update      更新 Agent + Node Exporter
+  agent       仅安装/更新 Agent（不安装 Node Exporter，不清理旧监控）
   uninstall   卸载 Agent + Node Exporter
   status      查看安装状态
 
@@ -58,7 +60,7 @@ die() { printf '[install-monitor] ERROR: %s\n' "$*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    install|update|uninstall|status) ACTION="$1"; ACTION_SET=1 ;;
+    install|update|agent|uninstall|status) ACTION="$1"; ACTION_SET=1 ;;
     -y|--yes) ASSUME_YES=1 ;;
     --server) shift; SERVER="${1:-}" ;;
     --server=*) SERVER="${1#*=}" ;;
@@ -458,6 +460,13 @@ case "$ACTION" in
     legacy_cleanup
     install_node install
     verify_or_fail "安装"
+    ;;
+  agent)
+    need_root
+    detect_arch
+    fetch_token
+    install_agent
+    log "✅ 仅 Agent 接入完成（未安装 Node Exporter，也未清理旧监控）"
     ;;
   update)
     need_root

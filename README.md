@@ -2284,7 +2284,25 @@ REM Windows 一键安装（CMD，含下载，显式指定控制台地址）
 certutil -urlcache -f http://<控制台地址>/api/external/binary/install-windows-monitor.exe C:\Windows\Temp\iw.exe && C:\Windows\Temp\iw.exe install --server http://<控制台地址>
 ```
 
+**仅接入 Agent（不安装监控客户端）**
+
+Linux 脚本与 Windows 安装器新增 `agent` 动作：仅安装/更新 Agent，不安装 Node Exporter / Windows Exporter，也不清理旧监控；原有 `install`（Agent + 监控客户端）保持不变。
+
+```bash
+# Linux 仅 Agent
+curl -fsSL -m 3 --retry 3 "http://<控制台地址>/api/external/binary/install-monitor.sh" \
+  | bash -s -- agent --server "http://<控制台地址>"
+```
+
+```powershell
+# Windows 仅 Agent（PowerShell 2.0+）
+$f="$env:TEMP\install-windows-monitor.exe"
+(New-Object Net.WebClient).DownloadFile('http://<控制台地址>/api/external/binary/install-windows-monitor.exe',$f)
+& $f agent --server 'http://<控制台地址>'
+```
+
 - Linux 安装 Agent + Node Exporter；Windows 安装 Agent + Windows Exporter；安装/更新始终 `--force` 重新注册主机，可重复执行。
+- 仅接入 Agent 使用 `agent` 动作：只安装/更新 Agent，不安装监控客户端、不清理旧监控；页面同时给出 Linux（curl/wget/自动）与 Windows（PowerShell/CMD）的仅 Agent 命令。
 - Windows 提供 PowerShell / CMD 一键安装命令：直接下载安装器并执行 `install --server`，
   无需先手动下载；安装参数只需要 `install --server`。
 - 安装/更新会**先安装/更新 Agent，再清理旧监控**，避免旧监控卸载过程中失联；Linux 脚本和 Windows 安装器在终端无参数运行都会显示 1 安装 / 2 更新 / 3 卸载 / 4 状态 / 0 退出的数字菜单。

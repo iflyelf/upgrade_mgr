@@ -1,6 +1,6 @@
 // install-windows-monitor.exe — Windows 一体化监控安装器。
 //
-// 与 Linux 的 install-monitor.sh 对齐，支持 install / update / uninstall / status：
+// 与 Linux 的 install-monitor.sh 对齐，支持 install / update / agent / uninstall / status：
 //   - 安装/更新 upgrade-agent（平台 windows-<arch> 二进制，--force 重新注册）
 //   - 安装/更新 windows_exporter（复用 examples/windows_exporter/install.ps1，
 //     默认 C:\monitor\exporter，含自动重启/注册表清理）
@@ -81,7 +81,7 @@ func main() {
 		opts.Action = action
 	}
 	opts.Server = resolveServer(opts.Server)
-	if opts.Server == "" && (opts.Action == "install" || opts.Action == "update") {
+	if opts.Server == "" && (opts.Action == "install" || opts.Action == "update" || opts.Action == "agent") {
 		if interactiveMode {
 			fmt.Print("请输入控制台地址（如 http://mgr.example.com）: ")
 			var server string
@@ -114,6 +114,11 @@ func main() {
 		checkExporterPort()
 		installExporter("update")
 		verifyExporter("更新")
+	case "agent":
+		// 仅接入 Agent：不安装/更新 Windows Exporter，也不清理旧监控。
+		token := resolveToken()
+		installAgent(token)
+		log.Printf("仅 Agent 接入完成（未安装 Windows Exporter，也未清理旧监控）")
 	case "uninstall":
 		if !opts.Yes {
 			if !confirm("确定卸载 upgrade-agent 与 windows_exporter，并清理旧监控吗？输入 yes 继续: ") {
@@ -173,11 +178,12 @@ func menu() (string, bool) {
 }
 
 func usage() {
-	fmt.Println(`用法: install-windows-monitor.exe [install|update|uninstall|status] [-y] [--server URL] [--token TOKEN] [--arch amd64|arm64]
+	fmt.Println(`用法: install-windows-monitor.exe [install|update|agent|uninstall|status] [-y] [--server URL] [--token TOKEN] [--arch amd64|arm64]
 
   直接双击/无参数运行会显示数字菜单（1 安装 / 2 更新 / 3 卸载 / 4 状态）。
   install     安装/覆盖安装 Agent + Windows Exporter（默认）
   update      更新 Agent + Windows Exporter
+  agent       仅安装/更新 Agent（不安装 Windows Exporter，不清理旧监控）
   uninstall   卸载 Agent + Windows Exporter，并清理旧监控
   status      查看服务与文件状态
   -y, --yes   卸载时跳过确认

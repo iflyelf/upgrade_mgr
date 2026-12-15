@@ -85,3 +85,34 @@ func TestWindowsOneClickCommands(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallScriptAgentOnly 生成接入脚本需同时提供「仅接入 Agent」命令，
+// 且原有 Agent + 监控客户端命令保持不变。
+func TestInstallScriptAgentOnly(t *testing.T) {
+	src, err := os.ReadFile("dist/assets/app.js")
+	if err != nil {
+		t.Fatalf("读取 app.js 失败: %v", err)
+	}
+	body := string(src)
+	for _, want := range []string{
+		"仅接入 Agent（不安装监控客户端）",
+		"Linux 仅 Agent · curl",
+		"Linux 仅 Agent · wget",
+		"Linux 仅 Agent · 自动（curl → wget）",
+		"Windows 仅 Agent · PowerShell（含下载）",
+		"Windows 仅 Agent · CMD（含下载）",
+		"Windows 仅 Agent 命令（已下载安装器）",
+		"bash -s -- agent",
+		"&& bash \"$f\" agent",
+		"& $f agent --server",
+		"iw.exe agent --server",
+		// 原有 Agent + 监控客户端命令不能改变。
+		"bash -s -- install -y",
+		"& $f install --server",
+		"iw.exe install --server",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("app.js 缺少仅 Agent/原有接入命令: %q", want)
+		}
+	}
+}

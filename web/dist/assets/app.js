@@ -2890,7 +2890,7 @@
     }
     var lines = [
       h('h3', { style: 'margin-top:18px' }, ['生成接入脚本（自动化）']),
-      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入提供 curl、wget 与自动回退（curl 失败切 wget）三种命令，按目标机情况选择，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；Windows 另提供含下载并且显式带 --server 的 PowerShell / CMD 一键命令；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
+      hint('脚本使用永久自动化令牌，可重复执行并强制重新注册主机；令牌在首次执行时自动创建，无需先点「生成接入脚本」（该按钮仅用于主动轮换）。Linux 接入提供 curl、wget 与自动回退（curl 失败切 wget）三种命令，按目标机情况选择，脚本自动识别架构与旧内核（2.x 用 legacy）；安装 Agent + Node Exporter；下方另提供仅接入 Agent 的命令（不安装监控客户端、不清理旧监控）；Windows 另提供含下载并且显式带 --server 的 PowerShell / CMD 一键命令；Linux 脚本与 Windows 安装器在终端无参数运行都会显示 1/2/3/4 数字菜单。两者都先安装 Agent，再清理旧监控，避免失联；安装/更新完成后自动探测 16666/metrics（3 秒超时、最多 10 次），成功显示 ✅，失败打印端口与服务诊断。仅使用控制台内网地址下载。'),
       state.installScriptErr ? h('div', { class: 'err', role: 'alert' }, [state.installScriptErr]) : null,
       h('div', { class: 'toolbar' }, [
         h('button', {
@@ -2932,6 +2932,31 @@
       // 不使用引号，便于直接粘贴到 CMD（也方便临时通过远程执行工具下发）。
       var winCmd = 'certutil -urlcache -f ' + (d.windows_url || '') +
         ' C:\\Windows\\Temp\\iw.exe && C:\\Windows\\Temp\\iw.exe install --server ' + base;
+      // 仅接入 Agent：复用同一脚本/安装器，动作改为 agent；不安装 Node Exporter / Windows Exporter，也不清理旧监控。
+      var linuxAgentCurl = 'curl -fsSL -m 3 --retry 3 "' + linuxUrl + '" | bash -s -- agent' + linuxServer;
+      var linuxAgentWget = [
+        '(',
+        'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
+        'trap \'rm -f "$f"\' EXIT',
+        'wget -q -c -T 30 -O "$f" "' + linuxUrl + '" && bash "$f" agent' + linuxServer,
+        ')'
+      ].join('\n');
+      var linuxAgentAuto = [
+        '(',
+        'f=$(mktemp "${TMPDIR:-/tmp}/install-monitor.XXXXXX.sh") || exit 1',
+        'trap \'rm -f "$f"\' EXIT',
+        'if command -v curl >/dev/null 2>&1 && curl -fsSL -m 3 --retry 3 -o "$f" "' + linuxUrl + '"; then :',
+        'elif command -v wget >/dev/null 2>&1 && wget -q -c -T 30 -O "$f" "' + linuxUrl + '"; then :',
+        'else echo "需要 curl 或 wget 且下载成功" >&2; exit 1; fi',
+        'bash "$f" agent' + linuxServer,
+        ')'
+      ].join('\n');
+      var winAgentPs = '$f="$env:TEMP' + '\\install-windows-monitor.exe"; ' +
+        '(New-Object Net.WebClient).DownloadFile(\'' + (d.windows_url || '') + '\',$f); ' +
+        '& $f agent --server \'' + base + '\'';
+      var winAgentCmd = 'certutil -urlcache -f ' + (d.windows_url || '') +
+        ' C:\\Windows\\Temp\\iw.exe && C:\\Windows\\Temp\\iw.exe agent --server ' + base;
+      var winAgentLocal = 'install-windows-monitor.exe agent --server "' + base + '"';
       lines.push(h('div', {}, [
         hint('永久令牌：' + (d.token_prefix || '') + '。重新生成会轮换令牌，旧脚本 URL 会自动读取新令牌。'),
         hint('命令中的控制台地址来自「设置 → 服务器 → external_url」，由服务端动态下发；未配置时才使用当前访问地址，不在页面/脚本中硬编码。'),
@@ -2943,6 +2968,14 @@
         codeBlock(winPs, 'Windows 一键安装 · PowerShell（含下载）'),
         codeBlock(winCmd, 'Windows 一键安装 · CMD（含下载）'),
         codeBlock(winLocal, 'Windows 安装命令（已下载安装器）'),
+        h('h4', { style: 'margin-top:18px' }, ['仅接入 Agent（不安装监控客户端）']),
+        hint('同一安装脚本/安装器，动作改为 agent：仅安装或更新 Agent，不安装/更新 Node Exporter 或 Windows Exporter，也不清理旧监控；原有「Agent + 监控客户端」接入命令保持不变。'),
+        codeBlock(linuxAgentCurl, 'Linux 仅 Agent · curl'),
+        codeBlock(linuxAgentWget, 'Linux 仅 Agent · wget'),
+        codeBlock(linuxAgentAuto, 'Linux 仅 Agent · 自动（curl → wget）'),
+        codeBlock(winAgentPs, 'Windows 仅 Agent · PowerShell（含下载）'),
+        codeBlock(winAgentCmd, 'Windows 仅 Agent · CMD（含下载）'),
+        codeBlock(winAgentLocal, 'Windows 仅 Agent 命令（已下载安装器）'),
         hint('⚠️ 安装脚本与令牌接口无鉴权，仅限内网使用；请在防火墙限制访问来源。')
       ]));
     }
