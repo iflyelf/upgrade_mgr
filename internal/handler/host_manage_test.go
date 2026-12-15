@@ -17,7 +17,6 @@ import (
 	"github.com/iflyelf/upgrade_mgr/internal/migrate"
 	"github.com/iflyelf/upgrade_mgr/internal/svc"
 	"github.com/iflyelf/upgrade_mgr/internal/testutil"
-
 )
 
 func TestNormalizeHostFields(t *testing.T) {
@@ -261,6 +260,25 @@ func TestHostDeleteRejectsActiveTask(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(1) FROM hosts WHERE id=$1`, hostID).Scan(&cnt)
 	if cnt != 1 {
 		t.Fatal("被拒绝的删除不应删除主机")
+	}
+
+	// 勾选强制删除后，即使存在未完成任务/指令也允许删除，并级联清理 task_hosts/commands。
+	req := httptest.NewRequest(http.MethodDelete,
+		"/api/hosts/"+strconv.FormatInt(hostID, 10)+"?force=1", nil)
+	req.SetPathValue("id", strconv.FormatInt(hostID, 10))
+	req = req.WithContext(auth.WithUser(req.Context(), hostTestUser(1)))
+	rec = httptest.NewRecorder()
+	HostDelete(sc)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("强制删除有任务的主机应成功，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	db.QueryRow(`SELECT COUNT(1) FROM hosts WHERE id=$1`, hostID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatal("强制删除后主机仍存在")
+	}
+	db.QueryRow(`SELECT COUNT(1) FROM task_hosts WHERE host_id=$1`, hostID).Scan(&cnt)
+	if cnt != 0 {
+		t.Fatal("强制删除应级联清理 task_hosts")
 	}
 }
 

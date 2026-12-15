@@ -40,7 +40,7 @@
 - **Consul Meta 回写**：升级成功后回写服务实例 Meta（`upgraded_version`），供 consul_mgr 展示最新版本
 - **enroll-token 生成**：管理员生成一次性注册令牌 + 一键安装命令（`GET /api/agent/enroll-token`）；另支持页面生成永久/自定义到期、可注销的自动化注册令牌
 - **主机升级历史**：`GET /api/hosts/{ip}/upgrade-history`，展示逐机升级记录
-- **主机管理**：服务端分页（几万台主机不一次性加载）、编辑业务字段、删除主机（未完成任务保护 + Agent 凭据撤销）
+- **主机管理**：服务端分页（几万台主机不一次性加载）、编辑业务字段、删除主机（未完成任务保护，支持强制删除 + Agent 凭据撤销）
 
 **P5 企业级增强**
 - **Prometheus 指标**：`/metrics` 端点暴露关键指标（Agent 在线数/版本分布/心跳延迟/任务进度/失败率/指令执行时间/外部文件可用性），支持 Grafana 监控大盘
@@ -2241,7 +2241,7 @@ GET /api/hosts/export?q=&app_code=      # 导出主机 CSV（管理员，尊重�
 POST /api/hosts/import                  # 导入/更新主机 CSV（管理员；body: {csv,clear_empty,create_missing}）
 POST /api/hosts/batch-update            # 批量编辑主机（管理员；body: {ids,fields,custom_fields}）
 PUT /api/hosts/{id}                     # 编辑主机业务字段（管理员）
-DELETE /api/hosts/{id}                  # 删除主机（管理员）
+DELETE /api/hosts/{id}                  # 删除主机（管理员；?force=1 可强制删除在线/有任务的主机）
 POST /api/host-delete-jobs              # 创建主机批量删除作业（管理员，后台按批执行）
 GET /api/host-delete-jobs/active        # 当前用户的活跃删除作业
 GET /api/host-delete-jobs/{id}          # 作业详情（含已处理数/失败列表）
@@ -2333,7 +2333,7 @@ $f="$env:TEMP\install-windows-monitor.exe"
 
 **主机删除**
 
-- 存在 `pending` / `running` 的任务或指令时返回 `409`，避免编排中的主机被抽走。
+- 存在 `pending` / `running` 的任务或指令时默认返回 `409`；勾选「强制删除」或传 `?force=1` 后可删除，并级联清理该主机的 `task_hosts`/`commands`。
 - 删除主机会级联删除 `task_hosts`、`commands` 历史，并删除关联 `agents` 记录以撤销 Agent 凭据。
 - 编辑/删除均带租户隔离；`superadmin` 可跨租户操作。
 
@@ -2341,7 +2341,7 @@ $f="$env:TEMP\install-windows-monitor.exe"
 
 - 默认开启（`consul.cleanup_missing=true`，设置页 Consul 分组可关闭）。
 - 同步结束后，删除「已从 Consul 移除」的 `source='consul'` 主机。
-- 只删 `agent_id` 为空、没有 `agents` 记录、最近 15 分钟无心跳、未维护、没有未完成任务/指令的主机；**在线主机永远不会被同步清理**，只能通过页面手动勾选「强制删除在线主机」删除。
+- 只删 `agent_id` 为空、没有 `agents` 记录、最近 15 分钟无心跳、未维护、没有未完成任务/指令的主机；**在线主机永远不会被同步清理**，只能通过页面手动勾选「强制删除（含在线/有任务主机）」删除。
 - 任一服务实例查询失败，或本轮 Consul 未返回任何主机时，**整轮跳过清理**，防止 Consul ACL/网络/配置异常导致误删。
 - 返回字段：`upserted`（写入/更新数）、`deleted`（清理数）、`cleanup_skipped`（跳过原因）。
 - 环境变量：`CONSUL_CLEANUP_MISSING=false` 可关闭。

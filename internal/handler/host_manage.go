@@ -212,7 +212,7 @@ func HostUpdate(s *svc.ServiceContext) http.HandlerFunc {
 // HostDelete 删除主机（管理员，租户隔离）。
 //
 // 安全约束：
-//   - 存在未完成任务/指令时拒绝删除，避免编排中的主机被抽走；
+//   - 存在未完成任务/指令时默认拒绝删除；显式 force=true 时允许并级联清理；
 //   - 删除主机会级联删除 task_hosts / commands 历史；
 //   - 同时删除该主机关联的 Agent 记录，撤销其 token，避免留下可继续认证的孤儿。
 func HostDelete(s *svc.ServiceContext) http.HandlerFunc {
@@ -424,11 +424,15 @@ func deleteHostTx(ctx context.Context, tx *sql.Tx, sc scope.Scope, id int64, for
 		return ip, hostInternalErr(err)
 	}
 	if activeTasks > 0 || activeCommands > 0 {
-		return ip, &deleteError{
-			status: http.StatusConflict,
-			msg:    "主机存在未完成的任务或指令，请先取消任务或等待执行完成后再删除",
-			err:    fmt.Errorf("主机仍有未完成任务或指令（任务 %d，指令 %d）", activeTasks, activeCommands),
+		if !force {
+			return ip, &deleteError{
+				status: http.StatusConflict,
+				msg:    "主机存在未完成的任务或指令；请先取消任务/等待完成，或勾选强制删除后重试",
+				err:    fmt.Errorf("主机仍有未完成任务或指令（任务 %d，指令 %d）", activeTasks, activeCommands),
+			}
 		}
+		// force=true 时允许删除：删除主机会级联删除其 task_hosts/commands，
+		// 并撤销 Agent 凭据，正在执行的任务会随主机一起从任务视图移除。
 	}
 
 	// 撤销 Agent 凭据；Agent 进程仍会运行，但后续请求将无法通过认证。

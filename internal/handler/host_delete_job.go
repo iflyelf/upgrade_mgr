@@ -108,8 +108,9 @@ func getHostDeleteJob(r *http.Request, s *svc.ServiceContext, id int64) (*hostDe
 
 // HostDeletableIDs 按当前筛选条件返回可删除的主机 ID（最多 5000）：GET /api/hosts/deletable-ids。
 //
-// 筛选条件与主机列表完全一致（hostListFilter）；存在未完成任务/指令的主机不返回，
-// 删除时服务端仍会逐台复核。truncated=true 表示超过上限，只返回前 5000 台（按 IP 排序）。
+// 筛选条件与主机列表完全一致（hostListFilter）；默认排除在线/维护中及存在未完成任务/指令的主机，
+// force=1 时一并返回（与强制删除一致）。删除时服务端仍会逐台复核。
+// truncated=true 表示超过上限，只返回前 5000 台（按 IP 排序）。
 func HostDeletableIDs(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		whereSQL, args, i := hostListFilter(s, r)
@@ -122,14 +123,14 @@ func HostDeletableIDs(s *svc.ServiceContext) http.HandlerFunc {
 				    AND (COALESCE(h.agent_id,'')=''
 				         OR (h.last_seen IS NOT NULL AND h.last_seen >= NOW() - INTERVAL ` + offline + `)))
 			)`
+			whereSQL += ` AND NOT EXISTS (SELECT 1 FROM task_hosts th
+			                    WHERE th.host_id=h.id AND th.status IN ('pending','running'))
+			   AND NOT EXISTS (SELECT 1 FROM commands c
+			                    WHERE c.host_id=h.id AND c.status IN ('pending','dispatched','accepted','running'))`
 		}
 		args = append(args, maxHostDeleteJob+1)
 		rows, err := s.DB.QueryContext(r.Context(), `
 			SELECT h.id FROM hosts h`+whereSQL+`
-			   AND NOT EXISTS (SELECT 1 FROM task_hosts th
-			                    WHERE th.host_id=h.id AND th.status IN ('pending','running'))
-			   AND NOT EXISTS (SELECT 1 FROM commands c
-			                    WHERE c.host_id=h.id AND c.status IN ('pending','dispatched','accepted','running'))
 			 ORDER BY h.ip LIMIT $`+strconv.Itoa(i), args...)
 		if err != nil {
 			httpx.FailErr(w, http.StatusInternalServerError, err)

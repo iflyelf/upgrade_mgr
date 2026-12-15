@@ -1953,7 +1953,7 @@
       // 支持「按筛选条件全选」，删除走服务端后台作业（刷新页面不中断）。
       async: HOST_DELETE_JOB,
       allowForce: true,
-      confirmText: '删除后将级联删除这些主机的任务/指令历史，并撤销 Agent 凭据，无法恢复。\n存在未完成任务或指令的主机会被跳过。\n在线/维护中的主机默认受保护，需勾选「强制删除在线主机」。',
+      confirmText: '删除后将级联删除这些主机的任务/指令历史，并撤销 Agent 凭据，无法恢复。\n在线/维护中的主机、存在未完成任务或指令的主机默认受保护，需勾选「强制删除（含在线/有任务主机）」。',
       label: function (x) { return x.exit_ip || x.ip; },
       onDone: function (wholePage) {
         if (wholePage && state.hostPage > 1) state.hostPage--;
@@ -2762,7 +2762,7 @@
     var online = String(host.agent_status || '').toLowerCase() === 'online';
     var msg = '确定删除主机 ' + (host.exit_ip || host.ip) + ' 吗？\n\n' +
       '删除后将级联删除该主机的任务/指令历史，并撤销 Agent 凭据，无法恢复。\n' +
-      '如果主机存在未完成任务或指令，删除会被拒绝。';
+      '如果主机在线、维护中或存在未完成任务/指令，普通删除会被拒绝，需强制删除。';
     if (online) {
       msg += '\n\n⚠️ 该主机当前在线，普通删除会被拒绝；确认后将执行强制删除。';
     }
@@ -2780,8 +2780,10 @@
       })
       .catch(function (e) {
         var m = String(e.message || '');
-        if (!force && (m.indexOf('在线') >= 0 || m.indexOf('维护') >= 0) &&
-          confirm('该主机在线或维护中，普通删除被拒绝。\n\n是否强制删除？')) {
+        var protected = m.indexOf('在线') >= 0 || m.indexOf('维护') >= 0 ||
+          m.indexOf('任务') >= 0 || m.indexOf('指令') >= 0;
+        if (!force && protected && confirm('普通删除被拒绝：' + m +
+          '\n\n是否强制删除？强制删除会同时清理该主机的未完成任务/指令。')) {
           doDeleteHost(host, true);
           return;
         }
@@ -6487,7 +6489,7 @@
     }
     function selectAllByFilter() {
       var qs = as.filterQS();
-      // 勾选「强制删除在线主机」时，按筛选全选也要包含在线/维护中的主机。
+      // 勾选强制删除时，按筛选全选也要包含在线/维护中/有未完成任务的主机。
       if (state[opts.stateKey + 'Force']) qs.push('force=1');
       api(as.idsURL + (qs.length ? '?' + qs.join('&') : ''))
         .then(function (d) {
@@ -6504,7 +6506,7 @@
       if (!ids.length || busy) return;
       var scopeText = allSel ? '当前筛选结果中的 ' : '选中的 ';
       var forceTip = (opts.allowForce && force)
-        ? '\n\n⚠️ 已勾选强制删除：在线/维护中的主机也会被删除。' : '';
+        ? '\n\n⚠️ 已勾选强制删除：在线/维护中/有未完成任务或指令的主机也会被删除。' : '';
       if (!confirm('确定删除' + scopeText + ids.length + ' ' + opts.unit + opts.noun + '吗？\n' + opts.confirmText + forceTip)) return;
       if (as) {
         // 服务端后台按批删除：刷新页面/切换页签不会中断，回到本页继续显示进度。
@@ -6614,7 +6616,7 @@
               render();
             }
           }, []),
-          ' 强制删除在线主机'
+          ' 强制删除（含在线/有任务主机）'
         ]) : null,
         as ? h('button', {
           class: 'btn ghost small', type: 'button', onclick: selectAllByFilter,

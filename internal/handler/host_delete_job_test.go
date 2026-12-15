@@ -88,6 +88,21 @@ func TestHostDeletableIDs(t *testing.T) {
 		t.Fatalf("结果不符: %+v（a=%d b=%d busy=%d other=%d）", out.Data, a, b, busy, other)
 	}
 
+	// 强制删除时按筛选全选也要包含有未完成任务的主机。
+	out.Data.IDs = nil
+	req = httptest.NewRequest(http.MethodGet, "/api/hosts/deletable-ids?q="+tag+"&force=1", nil)
+	req = req.WithContext(auth.WithUser(req.Context(), hostTestUser(1)))
+	rec = httptest.NewRecorder()
+	HostDeletableIDs(sc)(rec, req)
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	got = map[int64]bool{}
+	for _, id := range out.Data.IDs {
+		got[id] = true
+	}
+	if len(out.Data.IDs) != 3 || !got[a] || !got[b] || !got[busy] || got[other] || out.Data.Truncated {
+		t.Fatalf("force=1 结果不符: %+v（a=%d b=%d busy=%d other=%d）", out.Data, a, b, busy, other)
+	}
+
 	// 其他租户看不到
 	req = httptest.NewRequest(http.MethodGet, "/api/hosts/deletable-ids?q="+tag, nil)
 	req = req.WithContext(auth.WithUser(req.Context(), hostTestUser(9905)))
@@ -181,6 +196,40 @@ func TestHostDeleteJobLifecycle(t *testing.T) {
 
 	if code, _ := callHostJob(t, HostDeleteJobCreate(sc), http.MethodPost, "/api/host-delete-jobs", "", `{"ids":[]}`, u); code != http.StatusBadRequest {
 		t.Fatalf("空列表应 400，实际 %d", code)
+	}
+}
+
+// TestHostDeleteJobForceActiveTask 强制删除作业应能删除仍有运行中任务的主机。
+func TestHostDeleteJobForceActiveTask(t *testing.T) {
+	db, sc := setupHostDB(t)
+	ctx := context.Background()
+	u := hostTestUser(1)
+	u.Username = fmt.Sprintf("force-%d", time.Now().UnixNano())
+	t.Cleanup(func() { db.Exec(`DELETE FROM host_delete_jobs WHERE created_by=$1`, u.Username) })
+	busy := insertBusyHost(t, db, fmt.Sprint(time.Now().UnixNano()))
+
+	code, job := callHostJob(t, HostDeleteJobCreate(sc), http.MethodPost, "/api/host-delete-jobs", "",
+		fmt.Sprintf(`{"ids":[%d],"force":true}`, busy), u)
+	if code != http.StatusOK || job == nil || job.Total != 1 || !job.Force {
+		t.Fatalf("创建强制删除作业失败: %d %+v", code, job)
+	}
+	for i := 0; i < 10; i++ {
+		did, err := runHostDeleteJobOnce(ctx, sc)
+		if err != nil {
+			t.Fatalf("执行作业失败: %v", err)
+		}
+		if !did {
+			break
+		}
+	}
+	_, done := callHostJob(t, HostDeleteJobGet(sc), http.MethodGet, "/api/host-delete-jobs/x", fmt.Sprint(job.ID), "", u)
+	if done == nil || done.Status != "done" || done.Deleted != 1 || done.FailedCount != 0 {
+		t.Fatalf("强制删除作业结果不符: %+v", done)
+	}
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM hosts WHERE id=$1`, busy).Scan(&n)
+	if n != 0 {
+		t.Fatal("强制删除作业应删除有任务的主机")
 	}
 }
 
