@@ -1279,7 +1279,7 @@ Get-Service upgrade-agent
 - **导出 CSV**：按当前筛选条件导出主机（最多 50000 行，UTF-8 BOM，可直接用 Excel 打开）；
 - **导入 CSV**：以 `ip` 为唯一键，已存在主机更新非空单元格，不存在时可创建 `manual` 主机；
 - **批量编辑**：勾选多台主机后，一次修改主机名、业务字段、隧道/连接覆盖以及自定义可选字段。
-- **升级状态筛选**：主机列表支持按 Agent 自升级状态筛选「升级成功 / 升级失败 / 未升级」。
+- **升级状态筛选**：主机列表支持按 Agent 自升级状态筛选「升级成功 / 升级失败 / 未升级」；其中「升级成功 / 升级失败」看最近一次自升级指令状态，「未升级」按构建哈希/版本与当前目标二进制比较，与「Agent 版本分布」的「旧版本」统计口径一致。
 - **构建版本筛选**：主机列表支持按 Agent 构建版本（如 `latest-253-g8a8c86f`）筛选；
   点击「Agent 版本分布」卡片中的版本号会自动带上该筛选，直接列出这一版本的主机。
 - **可搜索多选筛选**：主机页所有筛选（app_code、业务组、OS、账号、Agent 状态、升级状态、构建版本）都是
@@ -2230,7 +2230,8 @@ GET /api/hosts?page=1&size=50&q=关键字&app_code=&os_family=&account=&agent_st
                                     # app_code/biz_group/os_family/account/agent_status/upgrade_status/agent_build_version:
                                     #   精确匹配，可多选（重复参数 app_code=A&app_code=B，或逗号分隔）
                                     # agent_status: 按页面显示的有效状态筛选（online/offline/unknown等）
-                                    # upgrade_status: Agent 自升级状态（success/failed/none）
+                                    # upgrade_status: success/failed=最近一次自升级指令状态；
+                                    #   none=未升级到目标版本（与版本分布「旧版本」同口径）
                                     # agent_build_version: Agent 构建版本（如 latest-253-g8a8c86f）
 GET /api/agents/stats                # Agent 版本分布（数量/离线/旧版本状态；不走 Redis 缓存，轮询即最新）
 GET /api/hosts/facets?fields=app_code,biz_group,os_family,account&q=&limit=200

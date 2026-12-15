@@ -168,9 +168,11 @@ func hostListFilter(s *svc.ServiceContext, r *http.Request) (string, []any, int)
 		i++
 	}
 
-	// upgrade_status 按 Agent 最近一次自升级指令（commands.type='self_update'）筛选：
-	//   success 升级成功；failed/timeout/canceled/rolled_back/expired 升级失败；
-	//   none 未升级（没有 Agent 或从未下发过自升级）。
+	// upgrade_status：
+	//   success 最近一次自升级指令成功；
+	//   failed/timeout/canceled/rolled_back/expired 最近一次自升级失败；
+	//   none 未升级到当前目标版本（构建哈希/版本与目标二进制不一致），
+	//        与 Agent 版本分布卡片的「旧版本」统计口径完全一致。
 	if ups := filterValues(r, "upgrade_status"); len(ups) > 0 {
 		latest := "(SELECT c.status FROM commands c " +
 			"WHERE c.agent_id = h.agent_id AND c.type='self_update' " +
@@ -184,8 +186,7 @@ func hostListFilter(s *svc.ServiceContext, r *http.Request) (string, []any, int)
 				parts = append(parts, "COALESCE(h.agent_id,'')<>'' AND "+latest+
 					" IN ('failed','timeout','canceled','rolled_back','expired')")
 			case "none":
-				parts = append(parts, "COALESCE(h.agent_id,'')<>'' AND NOT EXISTS ("+
-					"SELECT 1 FROM commands c WHERE c.agent_id = h.agent_id AND c.type='self_update')")
+				parts = append(parts, hostOutdatedCondition(s))
 			}
 		}
 		if len(parts) > 0 {
@@ -193,6 +194,54 @@ func hostListFilter(s *svc.ServiceContext, r *http.Request) (string, []any, int)
 		}
 	}
 	return " WHERE " + strings.Join(where, " AND "), args, i
+}
+
+// hostOutdatedCondition 返回与 AgentStats 同口径的「旧版本」条件。
+//
+// 判断依据是主机上报的构建哈希/版本是否匹配当前目标 Agent 二进制（按 OS/架构/变体解析），
+// 而不是自升级指令状态：已失败/等待中/从未下发过自升级的旧版本主机都会命中。
+func hostOutdatedCondition(s *svc.ServiceContext) string {
+	resolver := agentUpdateResolver(s)
+	type target struct{ osName, arch, variant, hash string }
+	var targets []target
+	for _, osName := range []string{"linux", "windows"} {
+		arches := []string{"amd64", "arm64", "arm", "386"}
+		variants := []string{"", "legacy"}
+		if osName == "windows" {
+			arches = []string{"amd64", "arm64"}
+			variants = []string{""}
+		}
+		for _, arch := range arches {
+			for _, variant := range variants {
+				t, err := resolver.ResolveOS(osName, arch, variant, "")
+				if err != nil {
+					continue
+				}
+				targets = append(targets, target{osName, arch, variant, t.SHA256})
+			}
+		}
+	}
+	osExpr := "CASE WHEN lower(COALESCE(NULLIF(h.os_family,''), h.os_type, ''))='windows' THEN 'windows' ELSE 'linux' END"
+	archExpr := "lower(COALESCE(h.arch,''))"
+	variantExpr := "CASE WHEN COALESCE(h.agent_build_variant,'')='' AND COALESCE(h.kernel,'') LIKE '2.%' " +
+		"THEN 'legacy' ELSE COALESCE(h.agent_build_variant,'') END"
+	hashExpr := "lower(COALESCE(h.agent_build_hash,''))"
+	versionExpr := "COALESCE(NULLIF(h.agent_build_version,''), h.agent_version, '')"
+	versionMatch := versionExpr + " = " + pq.QuoteLiteral(strings.TrimSpace(resolver.Version))
+	latest := versionMatch
+	if len(targets) > 0 {
+		rows := make([]string, 0, len(targets))
+		for _, t := range targets {
+			rows = append(rows, "("+pq.QuoteLiteral(t.osName)+","+pq.QuoteLiteral(t.arch)+","+
+				pq.QuoteLiteral(t.variant)+","+pq.QuoteLiteral(t.hash)+")")
+		}
+		values := "(VALUES " + strings.Join(rows, ",") + ") AS t(os,arch,variant,hash)"
+		where := " WHERE t.os=" + osExpr + " AND t.arch=" + archExpr + " AND t.variant=" + variantExpr
+		match := "EXISTS (SELECT 1 FROM " + values + where + ")"
+		hashMatch := "EXISTS (SELECT 1 FROM " + values + where + " AND t.hash=" + hashExpr + ")"
+		latest = "(" + hashMatch + " OR (NOT " + match + " AND " + versionMatch + "))"
+	}
+	return "(COALESCE(h.agent_id,'')<>'' AND NOT (" + latest + "))"
 }
 
 // ListHosts 主机列表，支持关键字与分组过滤（?q=&app_code=&os_family=&page=&size=）。

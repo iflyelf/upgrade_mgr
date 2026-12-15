@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iflyelf/upgrade_mgr/internal/auth"
+	"github.com/iflyelf/upgrade_mgr/internal/config"
 )
 
 // hostFilterParams 从 hosts.go 的 hostListFilter 源码中提取全部 q.Get("...") 参数名。
@@ -129,6 +130,9 @@ func sortedIDs(ids []int64) []int64 {
 // 再在下面 cases 里加一行；漏加会被 hostFilterParams 的覆盖检查拦下。
 func TestHostFilterListMatchesDeletable(t *testing.T) {
 	db, sc := setupHostDB(t)
+	sc.Version = "v-new"
+	sc.Config = config.Default()
+	sc.Config.Server.AgentBinaryDir = t.TempDir()
 	tag := fmt.Sprintf("hflt-%d", time.Now().UnixNano())
 
 	// online：有 Agent 且心跳新鲜；idle：无 Agent（显示「未知」）；
@@ -146,11 +150,11 @@ func TestHostFilterListMatchesDeletable(t *testing.T) {
 		agent                                  bool
 		seenAgo                                string // last_seen 距今时长；空表示无 Agent（NULL）
 	}{
-		{online, "APP-A", biz1, "centos", "acc1", "online", "v-old", true, "0 seconds"},
+		{online, "APP-A", biz1, "centos", "acc1", "online", "v-new", true, "0 seconds"},
 		{idle, "APP-B", biz2, "ubuntu", "acc2", "unknown", "", false, ""},
 		{stale, "APP-B", biz2, "centos", "acc2", "online", "v-old", true, "1 hour"},
 		{busy, "APP-A", biz1, "ubuntu", "acc1", "online", "v-new", true, "0 seconds"},
-		{noUpdate, "APP-A", biz1, "ubuntu", "acc1", "online", "", true, "0 seconds"},
+		{noUpdate, "APP-A", biz1, "ubuntu", "acc1", "online", "v-old", true, "0 seconds"},
 	}
 	for _, h := range seed {
 		agentID := ""
@@ -195,16 +199,16 @@ func TestHostFilterListMatchesDeletable(t *testing.T) {
 		{"biz_group", biz1, nil, []int64{online, busy, noUpdate}},
 		{"os_family", "ubuntu", nil, []int64{idle, busy, noUpdate}},
 		{"account", "acc2", nil, []int64{idle, stale}},
-		{"agent_build_version", "v-old", nil, []int64{online, stale}},
+		{"agent_build_version", "v-old", nil, []int64{stale, noUpdate}},
 		{"agent_status", "online", nil, []int64{online, busy, noUpdate}},
 		{"agent_status", "offline", nil, []int64{stale}},
 		{"agent_status", "unknown", nil, []int64{idle}},
 		{"upgrade_status", "success", nil, []int64{online, busy}},
 		{"upgrade_status", "failed", nil, []int64{stale}},
-		{"upgrade_status", "none", nil, []int64{noUpdate}},
+		{"upgrade_status", "none", nil, []int64{stale, noUpdate}},
 		// 多选：重复参数应取并集。
 		{"app_code", "", []string{"APP-A", "APP-B"}, []int64{online, idle, stale, busy, noUpdate}},
-		{"agent_build_version", "", []string{"v-old", "v-new"}, []int64{online, stale, busy}},
+		{"agent_build_version", "", []string{"v-old", "v-new"}, []int64{online, stale, busy, noUpdate}},
 		{"agent_status", "", []string{"offline", "unknown"}, []int64{idle, stale}},
 		{"upgrade_status", "", []string{"failed", "none"}, []int64{stale, noUpdate}},
 	}

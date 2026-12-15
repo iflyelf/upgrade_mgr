@@ -193,3 +193,105 @@ func TestAgentStatsUsesBuildVersionAndTargetHash(t *testing.T) {
 		t.Fatalf("旧版本计数应至少为 1: %+v", out.Data)
 	}
 }
+
+// TestUpgradeStatusNoneMatchesAgentStats 主机筛选「未升级」必须与版本分布「旧版本」同口径：
+// 都按构建哈希/版本与当前目标二进制比较，而不是按自升级指令状态。
+func TestUpgradeStatusNoneMatchesAgentStats(t *testing.T) {
+	db, _ := setupHostDB(t)
+	dir := t.TempDir()
+	sum := func(name, content string) string {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h := sha256.Sum256([]byte(content))
+		return hex.EncodeToString(h[:])
+	}
+	newLinux := sum("upgrade-agent-linux-amd64", "new-linux")
+	newLegacy := sum("upgrade-agent-linux-amd64-legacy", "new-legacy")
+	newWin := sum("upgrade-agent-windows-amd64.exe", "new-windows")
+	_ = newLinux
+
+	sc := &svc.ServiceContext{DB: db, Version: "v-test"}
+	sc.Config = config.Default()
+	sc.Config.Server.AgentBinaryDir = dir
+
+	tenant := int64(1)
+	insert := func(osFamily, osType, arch, kernel, buildVer, variant, hash, agentOS string) int64 {
+		id, _ := insertTestHost(t, db, tenant)
+		agentID := fmt.Sprintf("cmp-agent-%d-%d", id, time.Now().UnixNano())
+		if _, err := db.Exec(`UPDATE hosts SET os_family=$2, os_type=$3, arch=$4, kernel=$5,
+			agent_id=$6, agent_version=$7, agent_build_version=$7, agent_build_variant=$8,
+			agent_build_hash=$9, agent_status='online', last_seen=NOW() WHERE id=$1`,
+			id, osFamily, osType, arch, kernel, agentID, buildVer, variant, hash); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, host_id, ip, token_hash, secret, arch, os,
+			agent_version, build_version, build_hash, build_variant, status, last_heartbeat_at)
+			VALUES ($1,$2,'10.0.0.1','hash','secret',$3,$4,$5,$5,$6,$7,'online',NOW())`,
+			agentID, id, arch, agentOS, buildVer, hash, variant); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Exec(`DELETE FROM agents WHERE agent_id=$1`, agentID) })
+		return id
+	}
+	latestLinux := insert("rhel", "linux", "amd64", "5.14.0", "v-test", "", newLinux, "rhel")
+	oldLinux := insert("rhel", "linux", "amd64", "5.14.0", "v-old", "", "old-linux", "rhel")
+	oldLegacy := insert("rhel", "linux", "amd64", "2.6.32", "v-old", "", "old-legacy", "rhel")
+	latestLegacy := insert("rhel", "linux", "amd64", "2.6.32", "v-test", "legacy", newLegacy, "rhel")
+	oldWin := insert("windows", "windows", "amd64", "10.0", "v-old", "", "old-win", "windows")
+	latestWin := insert("windows", "windows", "amd64", "10.0", "v-test", "", newWin, "windows")
+
+	// AgentStats 旧版本数。
+	req := httptest.NewRequest(http.MethodGet, "/api/agents/stats", nil)
+	req = req.WithContext(auth.WithUser(req.Context(), hostTestUser(tenant)))
+	rec := httptest.NewRecorder()
+	AgentStats(sc)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stats 失败 %d: %s", rec.Code, rec.Body.String())
+	}
+	var stats struct {
+		Data struct {
+			Outdated int `json:"outdated"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
+		t.Fatal(err)
+	}
+
+	// 主机筛选未升级。
+	req = httptest.NewRequest(http.MethodGet, "/api/hosts?upgrade_status=none&size=100", nil)
+	req = req.WithContext(auth.WithUser(req.Context(), hostTestUser(tenant)))
+	rec = httptest.NewRecorder()
+	ListHosts(sc)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("列表失败 %d: %s", rec.Code, rec.Body.String())
+	}
+	var list struct {
+		Data struct {
+			List []struct {
+				ID int64 `json:"id"`
+			} `json:"list"`
+			Total int `json:"total"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]bool{}
+	for _, h := range list.Data.List {
+		got[h.ID] = true
+	}
+	if stats.Data.Outdated != 3 || list.Data.Total != 3 {
+		t.Fatalf("口径不一致: stats outdated=%d, 筛选 none total=%d", stats.Data.Outdated, list.Data.Total)
+	}
+	for _, id := range []int64{oldLinux, oldLegacy, oldWin} {
+		if !got[id] {
+			t.Errorf("旧版本主机 %d 未出现在未升级筛选", id)
+		}
+	}
+	for _, id := range []int64{latestLinux, latestLegacy, latestWin} {
+		if got[id] {
+			t.Errorf("最新主机 %d 不应出现在未升级筛选", id)
+		}
+	}
+}
