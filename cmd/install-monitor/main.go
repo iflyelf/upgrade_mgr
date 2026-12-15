@@ -118,7 +118,7 @@ func main() {
 		// 仅接入 Agent：不安装/更新 Windows Exporter，也不清理旧监控。
 		token := resolveToken()
 		installAgent(token)
-		log.Printf("仅 Agent 接入完成（未安装 Windows Exporter，也未清理旧监控）")
+		log.Printf("✅ 仅 Agent 接入完成")
 	case "uninstall":
 		if !opts.Yes {
 			if !confirm("确定卸载 upgrade-agent 与 windows_exporter，并清理旧监控吗？输入 yes 继续: ") {

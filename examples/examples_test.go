@@ -138,7 +138,7 @@ func TestInstallMonitorScriptSyntax(t *testing.T) {
 		"--force",
 		"install|update|agent|uninstall|status",
 		"仅安装/更新 Agent",
-		"未安装 Node Exporter",
+		"✅ 仅 Agent 接入完成",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("脚本缺少 %q", want)

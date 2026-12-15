@@ -466,7 +466,7 @@ case "$ACTION" in
     detect_arch
     fetch_token
     install_agent
-    log "✅ 仅 Agent 接入完成（未安装 Node Exporter，也未清理旧监控）"
+    log "✅ 仅 Agent 接入完成"
     ;;
   update)
     need_root
