@@ -3632,12 +3632,14 @@ upgrade_mgr 内置 **MCP (Model Context Protocol)** 服务器，为 AI 编码助
 
 支持 `2026-07-28`（最新）/ `2025-11-25` / `2025-06-18` / `2025-03-26` / `2024-11-05`，双代兼容：
 
-- **现代版本 2026-07-28**：无 `initialize` 握手、无会话。每个请求在 `params._meta` 携带
-  `io.modelcontextprotocol/protocolVersion`，并带 `MCP-Protocol-Version`、`Mcp-Method`
+- **现代版本 2026-07-28**：无 `initialize` 握手、无会话。每个请求在 `params._meta` 必须携带
+  `io.modelcontextprotocol/protocolVersion` 与 `io.modelcontextprotocol/clientCapabilities`（对象，可为 `{}`），
+  缺失或类型错误返回 `-32602` + HTTP 400；并带 `MCP-Protocol-Version`、`Mcp-Method`
   （`tools/call` 另需 `Mcp-Name`，非 ASCII 用 `=?base64?...?=` 编码）HTTP 头，与请求体不一致返回 `-32020`；
-  不支持的版本返回 `-32022`（`data.supported` 为支持列表）。提供 `server/discover`；`tools/list` 等列表结果
-  带 `resultType`、`cacheScope: "private"`、`ttlMs`（由 `ai.mcp_list_cache_ttl` 控制，`0` 不返回）；
-  不支持 JSON-RPC 批量；未知方法 HTTP 404。
+  不支持的版本返回 `-32022`（`data.supported` 为支持列表）。提供 `server/discover`；所有现代结果带
+  `resultType` 与 `_meta.io.modelcontextprotocol/serverInfo`，`tools/list` 等列表结果另带
+  `cacheScope: "private"`、`ttlMs`（由 `ai.mcp_list_cache_ttl` 控制，`0` 不返回）；
+  不支持 JSON-RPC 批量（批量中出现现代 `_meta` 也会拒绝）；未知方法 HTTP 404。
 - **旧版本**：仍走 `initialize`，请求版本受支持时回显，否则回落为 `2025-11-25`；未带版本头视为 `2025-03-26`。
 - stdio 桥 `upgrade-mgr-mcp-bridge` 自动从消息体补齐上述 HTTP 头，服务端返回的 JSON-RPC 错误原样透传。
 

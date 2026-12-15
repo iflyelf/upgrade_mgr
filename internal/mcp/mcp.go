@@ -51,13 +51,14 @@ const (
 
 // JSON-RPC 错误码（含 MCP 规范保留段）。
 const (
-	CodeParseError         = -32700
-	CodeInvalidRequest     = -32600
-	CodeMethodNotFound     = -32601
-	CodeInvalidParams      = -32602
-	CodeInternalError      = -32603
-	CodeHeaderMismatch     = -32020
-	CodeUnsupportedVersion = -32022
+	CodeParseError                = -32700
+	CodeInvalidRequest            = -32600
+	CodeMethodNotFound            = -32601
+	CodeInvalidParams             = -32602
+	CodeInternalError             = -32603
+	CodeHeaderMismatch            = -32020
+	CodeMissingRequiredCapability = -32021
+	CodeUnsupportedVersion        = -32022
 )
 
 // cacheScopePrivate 工具清单按令牌身份过滤，只能由该客户端缓存。
@@ -89,10 +90,11 @@ type Content struct {
 
 // CallResult tools/call 结果。IsError=true 表示工具执行失败（模型可见、可自我纠正）。
 type CallResult struct {
-	ResultType        string    `json:"resultType,omitempty"`
-	Content           []Content `json:"content"`
-	StructuredContent any       `json:"structuredContent,omitempty"`
-	IsError           bool      `json:"isError"`
+	ResultType        string         `json:"resultType,omitempty"`
+	Content           []Content      `json:"content"`
+	StructuredContent any            `json:"structuredContent,omitempty"`
+	IsError           bool           `json:"isError"`
+	Meta              map[string]any `json:"_meta,omitempty"`
 }
 
 // TextResult 构造文本结果。
@@ -259,17 +261,39 @@ func (s *Server) handle(ctx context.Context, req *Request, hdr http.Header) resu
 		return result{r, http.StatusBadRequest}
 	}
 	modern := IsModern(version) || IsModern(hdrVer)
-	if modern && hdr != nil {
-		if msg := validateHeaders(hdr, req.Method, metaVer, hdrVer, p); msg != "" {
-			return result{errResp(req.ID, CodeHeaderMismatch, "Header mismatch: "+msg), http.StatusBadRequest}
+	if modern {
+		if hdr != nil {
+			if msg := validateHeaders(hdr, req.Method, metaVer, hdrVer, p); msg != "" {
+				return result{errResp(req.ID, CodeHeaderMismatch, "Header mismatch: "+msg), http.StatusBadRequest}
+			}
 		}
-	}
-	if modern && metaVer == "" {
-		return result{errResp(req.ID, CodeHeaderMismatch, "Header mismatch: _meta."+MetaProtocolVersion+" is required"), http.StatusBadRequest}
+		// 2026-07-28：现代请求必须携带 protocolVersion 与 clientCapabilities；
+		// 缺失或类型错误属于 Invalid params（-32602 + HTTP 400），不是 HeaderMismatch。
+		if metaVer == "" {
+			return result{errResp(req.ID, CodeInvalidParams,
+				"invalid params: _meta."+MetaProtocolVersion+" is required"), http.StatusBadRequest}
+		}
+		if msg := validateClientCapabilities(p.Meta); msg != "" {
+			return result{errResp(req.ID, CodeInvalidParams, "invalid params: "+msg), http.StatusBadRequest}
+		}
 	}
 
 	ok := func(v any) result { return result{&Response{JSONRPC: "2.0", ID: req.ID, Result: v}, http.StatusOK} }
 	info := s.Provider.Info(ctx)
+	withServerMeta := func(m map[string]any) map[string]any {
+		if !modern {
+			return m
+		}
+		meta, _ := m["_meta"].(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+			m["_meta"] = meta
+		}
+		if _, ok := meta[MetaServerInfo]; !ok {
+			meta[MetaServerInfo] = map[string]any{"name": info.Name, "version": info.Version}
+		}
+		return m
+	}
 	withCache := func(m map[string]any) map[string]any {
 		if modern {
 			m["resultType"] = "complete"
@@ -277,6 +301,7 @@ func (s *Server) handle(ctx context.Context, req *Request, hdr http.Header) resu
 			if info.ListCacheTTL > 0 {
 				m["ttlMs"] = info.ListCacheTTL.Milliseconds()
 			}
+			withServerMeta(m)
 		}
 		return m
 	}
@@ -294,7 +319,7 @@ func (s *Server) handle(ctx context.Context, req *Request, hdr http.Header) resu
 		return ok(res)
 	case "ping":
 		if modern {
-			return ok(map[string]any{"resultType": "complete"})
+			return ok(withServerMeta(map[string]any{"resultType": "complete"}))
 		}
 		return ok(map[string]any{})
 	case "tools/list":
@@ -321,8 +346,15 @@ func (s *Server) handle(ctx context.Context, req *Request, hdr http.Header) resu
 		if err != nil {
 			return result{errResp(req.ID, CodeInternalError, "tool call failed"), http.StatusOK}
 		}
+		if res == nil {
+			res = TextResult("", false)
+		}
 		if modern {
 			res.ResultType = "complete"
+			if res.Meta == nil {
+				res.Meta = map[string]any{}
+			}
+			res.Meta[MetaServerInfo] = map[string]any{"name": info.Name, "version": info.Version}
 		}
 		return ok(res)
 	case "resources/list":
@@ -336,6 +368,40 @@ func (s *Server) handle(ctx context.Context, req *Request, hdr http.Header) resu
 		}
 		return result{errResp(req.ID, CodeMethodNotFound, "method not found: "+req.Method), status}
 	}
+}
+
+// validateClientCapabilities 现代版本要求 _meta.io.modelcontextprotocol/clientCapabilities
+// 存在且为 JSON 对象（可为空对象 {}）。
+func validateClientCapabilities(meta map[string]json.RawMessage) string {
+	raw, ok := meta[MetaClientCapabilities]
+	if !ok {
+		return "_meta." + MetaClientCapabilities + " is required"
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return "_meta." + MetaClientCapabilities + " must be an object"
+	}
+	return ""
+}
+
+// batchHasModernMeta 批量请求中只要有一条携带现代协议版本 _meta 就拒绝（现代协议只允许单条 POST）。
+func batchHasModernMeta(reqs []Request) bool {
+	for i := range reqs {
+		if len(reqs[i].Params) == 0 {
+			continue
+		}
+		var p reqParams
+		if json.Unmarshal(reqs[i].Params, &p) != nil {
+			continue
+		}
+		if raw, ok := p.Meta[MetaProtocolVersion]; ok {
+			var v string
+			if json.Unmarshal(raw, &v) == nil && IsModern(v) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // validateHeaders 现代版本：HTTP 头必须存在且与请求体一致（防止网关与服务端依据不同来源）。
@@ -434,10 +500,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body[0] == '[' {
-		if IsModern(strings.TrimSpace(r.Header.Get(HeaderProtocolVersion))) {
-			writeJSON(w, http.StatusBadRequest, errResp(nil, CodeInvalidRequest, "batch requests are not supported in this protocol version"))
-			return
-		}
 		var reqs []Request
 		if err := json.Unmarshal(body, &reqs); err != nil {
 			writeJSON(w, http.StatusBadRequest, errResp(nil, CodeParseError, "parse error"))
@@ -445,6 +507,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(reqs) == 0 {
 			writeJSON(w, http.StatusBadRequest, errResp(nil, CodeInvalidRequest, "empty batch"))
+			return
+		}
+		if IsModern(strings.TrimSpace(r.Header.Get(HeaderProtocolVersion))) || batchHasModernMeta(reqs) {
+			writeJSON(w, http.StatusBadRequest, errResp(nil, CodeInvalidRequest, "batch requests are not supported in this protocol version"))
 			return
 		}
 		out := make([]*Response, 0, len(reqs))

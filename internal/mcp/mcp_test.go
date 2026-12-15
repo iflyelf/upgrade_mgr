@@ -137,7 +137,7 @@ func (modernProvider) Info(context.Context) Info {
 }
 
 func metaBody(id int, method, extra string) string {
-	params := `"_meta":{"` + MetaProtocolVersion + `":"` + modernVer + `"}`
+	params := `"_meta":{"` + MetaProtocolVersion + `":"` + modernVer + `","` + MetaClientCapabilities + `":{}}`
 	if extra != "" {
 		params = extra + "," + params
 	}
@@ -209,14 +209,50 @@ func TestModernHeaderMismatch(t *testing.T) {
 		{"缺少 Mcp-Name", map[string]string{HeaderProtocolVersion: modernVer, HeaderMethod: "tools/call"},
 			metaBody(1, "tools/call", `"name":"echo"`)},
 		{"版本头与 _meta 不一致", map[string]string{HeaderProtocolVersion: "2025-11-25", HeaderMethod: "tools/list"}, metaBody(1, "tools/list", "")},
-		{"现代头缺少 _meta 版本", map[string]string{HeaderProtocolVersion: modernVer, HeaderMethod: "tools/list"},
-			`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`},
 	}
 	for _, c := range cases {
 		rec, out := postModern(t, c.hdr, c.body)
 		if rec.Code != http.StatusBadRequest || errCode(out) != CodeHeaderMismatch {
 			t.Errorf("%s: 期望 400/-32020，得到 %d %s", c.name, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestModernRequiredMetaFields(t *testing.T) {
+	hdr := map[string]string{HeaderProtocolVersion: modernVer, HeaderMethod: "tools/list"}
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"缺少 protocolVersion", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`},
+		{"缺少 clientCapabilities", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"` + MetaProtocolVersion + `":"` + modernVer + `"}}}`},
+		{"clientCapabilities 不是对象", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"` + MetaProtocolVersion + `":"` + modernVer + `","` + MetaClientCapabilities + `":"bad"}}}`},
+		{"clientCapabilities 为 null", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"` + MetaProtocolVersion + `":"` + modernVer + `","` + MetaClientCapabilities + `":null}}}`},
+	}
+	for _, c := range cases {
+		rec, out := postModern(t, hdr, c.body)
+		if rec.Code != http.StatusBadRequest || errCode(out) != CodeInvalidParams {
+			t.Errorf("%s: 期望 400/-32602，得到 %d %s", c.name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestModernResponseServerMeta(t *testing.T) {
+	_, out := postModern(t, map[string]string{HeaderProtocolVersion: modernVer, HeaderMethod: "ping"},
+		metaBody(1, "ping", ""))
+	res := out["result"].(map[string]any)
+	if res["resultType"] != "complete" {
+		t.Fatalf("ping 缺少 resultType: %v", res)
+	}
+	si := res["_meta"].(map[string]any)[MetaServerInfo].(map[string]any)
+	if si["name"] != "test-srv" || si["version"] != "1.0" {
+		t.Fatalf("ping serverInfo 错误: %v", si)
+	}
+	hdr := map[string]string{HeaderProtocolVersion: modernVer, HeaderMethod: "tools/call", HeaderName: EncodeHeaderValue("echo")}
+	_, out = postModern(t, hdr, metaBody(2, "tools/call", `"name":"echo","arguments":{}`))
+	res = out["result"].(map[string]any)
+	if si := res["_meta"].(map[string]any)[MetaServerInfo].(map[string]any); si["name"] != "test-srv" {
+		t.Fatalf("tools/call 缺少 serverInfo: %v", res)
 	}
 }
 
@@ -245,6 +281,14 @@ func TestModernRejectsBatch(t *testing.T) {
 		`[`+metaBody(1, "tools/list", "")+`]`)
 	if rec.Code != http.StatusBadRequest || errCode(out) != CodeInvalidRequest {
 		t.Fatalf("现代版本应拒绝批量: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBatchRejectsModernMetaWithoutHeader(t *testing.T) {
+	// 即使没带现代版本头，只要批量消息里出现现代 _meta，也必须拒绝。
+	rec, out := postModern(t, nil, `[`+metaBody(1, "tools/list", "")+`]`)
+	if rec.Code != http.StatusBadRequest || errCode(out) != CodeInvalidRequest {
+		t.Fatalf("批量中的现代请求应被拒绝: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
